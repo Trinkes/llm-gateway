@@ -193,7 +193,7 @@ export function ProvidersPage() {
               title={p.name}
               subtitle={p.provider}
               actions={
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2 pl-3">
                   <Badge tone={p.enabled ? "green" : "gray"}>
                     {p.enabled ? "Enabled" : "Disabled"}
                   </Badge>
