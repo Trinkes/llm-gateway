@@ -1,6 +1,11 @@
 import { env } from "cloudflare:test";
 import { describe, it, expect, beforeAll, beforeEach } from "vitest";
-import { recordChatRequest } from "~/src/metrics/request-logger";
+import { metricsBufferName } from "~/src/durable/metrics-buffer";
+import {
+  abandonAttempt,
+  recordChatRequest,
+  startAttempt,
+} from "~/src/metrics/request-logger";
 
 // Direct-D1 path only: the MetricsBuffer DO round-trip is covered in
 // durable/metrics-buffer.test.ts.
@@ -158,5 +163,109 @@ describe("recordChatRequest", () => {
     });
     expect(Number(row.latency_ms)).toBeGreaterThanOrEqual(0);
     expect(row.timestamp).toBeGreaterThan(NOW - 60);
+  });
+});
+
+// [fork] W24: an attempt is in flight from its start until its row.
+describe("startAttempt", () => {
+  function waiter() {
+    const pending: Promise<unknown>[] = [];
+    return {
+      ctx: { waitUntil: (p: Promise<unknown>) => void pending.push(p) },
+      settle: () => Promise.all(pending),
+    };
+  }
+
+  function buffer(org: string) {
+    return env.METRICS_BUFFER.get(
+      env.METRICS_BUFFER.idFromName(metricsBufferName(org)),
+    );
+  }
+
+  async function inFlightIds(org: string) {
+    const state = await buffer(org).liveState(org, [], 0, 1);
+    return state.inFlight.map((c) => c.id);
+  }
+
+  it("shows the call until its request row is recorded", async () => {
+    const org = `org_inflight_${uniq()}`;
+    const w = waiter();
+    const a = startAttempt(
+      env,
+      w.ctx,
+      {
+        organizationId: org,
+        apiKeyId: null,
+        provider: "local-m5-image",
+        model: "qwen-image",
+        method: "image",
+      },
+      "Image edit",
+    );
+    await w.settle();
+    expect(a.startedAt).toBeGreaterThan(0);
+    const [entry] = (await buffer(org).liveState(org, [], 0, 1)).inFlight;
+    expect(entry).toMatchObject({
+      id: a.inFlightId,
+      kind: "image",
+      label: "Image edit",
+      startedAt: a.startedAt,
+    });
+    await recordChatRequest(env, a, { statusCode: 200 });
+    expect(await inFlightIds(org)).toEqual([]);
+    await buffer(org).flush();
+  });
+
+  it("labels the call by its kind and ends it when abandoned", async () => {
+    const org = `org_inflight_${uniq()}`;
+    const w = waiter();
+    const a = startAttempt(env, w.ctx, {
+      organizationId: org,
+      apiKeyId: null,
+      provider: "local-m5",
+      model: "halogen",
+      method: "chat",
+    });
+    await w.settle();
+    const [entry] = (await buffer(org).liveState(org, [], 0, 1)).inFlight;
+    expect(entry.label).toBe("Chat");
+    abandonAttempt(env, w.ctx, a);
+    await w.settle();
+    expect(await inFlightIds(org)).toEqual([]);
+    // An attempt made without startAttempt has nothing to end.
+    abandonAttempt(env, w.ctx, attempt());
+  });
+
+  it("does nothing without a metrics buffer", async () => {
+    const w = waiter();
+    const a = startAttempt(envNoBuffer, w.ctx, {
+      organizationId: ORG,
+      apiKeyId: null,
+      provider: "openai",
+      model: "gpt-4o",
+      method: "chat",
+    });
+    abandonAttempt(envNoBuffer, w.ctx, a);
+    expect(await w.settle()).toEqual([]);
+  });
+
+  it("logs a failed buffer call instead of throwing", async () => {
+    const broken = {
+      ...env,
+      METRICS_BUFFER: {
+        idFromName: () => {
+          throw new Error("no shard");
+        },
+      },
+    } as never;
+    const w = waiter();
+    startAttempt(broken, w.ctx, {
+      organizationId: ORG,
+      apiKeyId: null,
+      provider: "openai",
+      model: "gpt-4o",
+      method: "chat",
+    });
+    await expect(w.settle()).resolves.toEqual([undefined]);
   });
 });

@@ -3,8 +3,10 @@
 // keeps ~10 min of points in the browser, filled with the stored 10 s samples
 // of that window wherever it did not poll (before load, hidden tab); past ranges
 // read the stored history (GET /api/live/history) through LiveHistoryView.
+import { LiveBackendsCard } from "../components/LiveBackendsCard";
 import { LiveGauge } from "../components/LiveGauge";
 import { LiveHistoryView } from "../components/LiveHistoryView";
+import { LiveInFlightCard } from "../components/LiveInFlightCard";
 import { LiveModelsCard } from "../components/LiveModelsCard";
 import { LiveTempChart } from "../components/LiveTempChart";
 import {
@@ -38,6 +40,7 @@ import {
   throughputStats,
 } from "../lib/liveChart";
 import { LIVE_RANGES, historyPoints } from "../lib/liveHistory";
+import { busyBands } from "../lib/liveInFlight";
 import {
   LIVE_POLL_MS,
   LIVE_SEED_REFRESH_MS,
@@ -213,6 +216,10 @@ export function LivePage() {
         </div>
       </div>
 
+      {/* [fork] W24: what is running and queued, and each backend's state. */}
+      <LiveInFlightCard entries={snapshot.inFlight} />
+      <LiveBackendsCard backends={snapshot.backends} />
+
       <LiveModelsCard models={snapshot.models} domain={domain} bucketS={10} />
 
       <Card
@@ -245,6 +252,12 @@ export function LivePage() {
           <LiveThroughputChart
             data={throughputPoints(snapshot.throughput)}
             domain={domain}
+            bands={busyBands(
+              snapshot.models,
+              snapshot.inFlight,
+              10,
+              snapshot.at,
+            )}
           />
         ) : (
           <EmptyState title={throughputEmpty} />

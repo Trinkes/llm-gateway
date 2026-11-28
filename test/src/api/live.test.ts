@@ -196,6 +196,80 @@ describe("GET /api/live", () => {
     await buffer.flush();
   });
 
+  // [fork] W24
+  it("lists calls in flight and a status line per backend", async () => {
+    await env.DB.prepare(
+      `INSERT OR REPLACE INTO request_metrics
+         (id, organization_id, timestamp, provider, model, method, status_code,
+          latency_ms, error_message, cache_hit)
+       VALUES (?, ?, ?, 'local-m5', 'qwen', 'chat', 502, 10, 'tunnel down', 0)`,
+    )
+      .bind("req_live_error", ORG, NOW - 3000)
+      .run();
+    const buffer = env.METRICS_BUFFER.get(
+      env.METRICS_BUFFER.idFromName(metricsBufferName(ORG)),
+    );
+    const startedAt = Date.now() - 5_000;
+    await buffer.startCall({
+      id: "call_live",
+      provider: "local-m5",
+      model: "qwen",
+      kind: "chat",
+      label: "Chat",
+      startedAt,
+    });
+
+    const { body } = await get({ VPC_BINDINGS: `HALOGEN:${ORG}` });
+    const [call] = body.snapshot.inFlight;
+    expect(body.snapshot.inFlight).toHaveLength(1);
+    expect(call).toMatchObject({
+      id: "call_live",
+      state: "running",
+      position: 0,
+      startedAt,
+    });
+    expect(call.elapsedMs).toBeGreaterThanOrEqual(5_000);
+    expect(body.snapshot.backends).toEqual([
+      {
+        provider: "local-m5",
+        binding: "HALOGEN",
+        health: "unknown",
+        checkedAt: null,
+        activity: "busy",
+        running: 1,
+        queued: 0,
+        longestMs: call.elapsedMs,
+        lastError: {
+          timestamp: NOW - 3000,
+          statusCode: 502,
+          kind: "chat",
+          model: "qwen",
+          message: "tunnel down",
+        },
+      },
+    ]);
+    await buffer.endCalls(["call_live"]);
+  });
+
+  it("shows nothing in flight when the buffer is missing or fails", async () => {
+    const missing = await get({
+      VPC_BINDINGS: `HALOGEN:${ORG}`,
+      METRICS_BUFFER: undefined,
+    });
+    expect(missing.body.snapshot.inFlight).toEqual([]);
+    expect(missing.body.snapshot.backends[0].activity).toBe("idle");
+    const failing = await get({
+      VPC_BINDINGS: `HALOGEN:${ORG}`,
+      METRICS_BUFFER: {
+        idFromName: () => {
+          throw new Error("no shard");
+        },
+      },
+    });
+    expect(failing.res.status).toBe(200);
+    expect(failing.body.snapshot.inFlight).toEqual([]);
+  });
+
   it("box down still answers 200", async () => {
     const { res, body } = await get({
       VPC_BINDINGS: `HALOGEN:${ORG}`,
@@ -233,6 +307,7 @@ describe("GET /api/live", () => {
     expect(body.snapshot.lastRequest).toBeNull();
     expect(body.snapshot.throughput).toEqual([]);
     expect(body.snapshot.models).toEqual([]);
+    expect(body.snapshot.backends).toEqual([]);
   });
 
   // [fork] W17: the last request's kind info lets the dashboard render by unit.

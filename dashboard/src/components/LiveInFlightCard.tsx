@@ -1,0 +1,66 @@
+// [fork] W24: every call the gateway has sent upstream and not yet answered,
+// with its start and age. Where a backend serves one call at a time (image
+// generation and edits), calls behind the first one show as queued.
+import type { InFlightEntry } from "../lib/api";
+import { fmtElapsed, inFlightCounts, inFlightState } from "../lib/liveInFlight";
+import { Badge, Card, EmptyState } from "./ui";
+
+function fmtTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+export function LiveInFlightCard({ entries }: { entries: InFlightEntry[] }) {
+  const counts = inFlightCounts(entries);
+  return (
+    <Card
+      title="In flight"
+      subtitle={`${counts.running} running · ${counts.queued} queued · calls sent upstream and not answered yet`}
+    >
+      {entries.length === 0 ? (
+        <EmptyState title="Nothing in flight" />
+      ) : (
+        <div className="-mx-5 -my-5 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-gray-100 text-xs uppercase tracking-wide text-gray-400">
+                <th className="px-5 py-3 font-medium">Provider</th>
+                <th className="px-5 py-3 font-medium">Model</th>
+                <th className="px-5 py-3 font-medium">Kind</th>
+                <th className="px-5 py-3 font-medium">State</th>
+                <th className="px-5 py-3 font-medium">Started</th>
+                <th className="px-5 py-3 text-right font-medium">Elapsed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entries.map((e) => (
+                <tr
+                  key={e.id}
+                  className="border-b border-gray-50 last:border-0"
+                >
+                  <td className="px-5 py-3 font-medium">{e.provider}</td>
+                  <td className="px-5 py-3 text-gray-600">{e.model}</td>
+                  <td className="px-5 py-3">{e.label}</td>
+                  <td className="px-5 py-3">
+                    <Badge tone={e.state === "running" ? "blue" : "amber"}>
+                      {inFlightState(e)}
+                    </Badge>
+                  </td>
+                  <td className="px-5 py-3 text-gray-600">
+                    {fmtTime(e.startedAt)}
+                  </td>
+                  <td className="px-5 py-3 text-right tabular-nums">
+                    {fmtElapsed(e.elapsedMs)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getProviderConfig } from "~/src/llm/credential-store";
 import type { DecryptedProviderConfig } from "~/src/llm/credential-store";
+import type * as RequestLogger from "~/src/metrics/request-logger";
 import { chatCompletionsV2 } from "~/src/requests/chat_completions_v2";
 import type { ApiKeyAuth } from "~/src/types";
 
@@ -30,7 +31,8 @@ vi.mock("~/src/llm/rate-limit", () => ({
   settleTokenUsage: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("~/src/metrics/request-logger", () => ({
+vi.mock("~/src/metrics/request-logger", async (importOriginal) => ({
+  ...(await importOriginal<typeof RequestLogger>()),
   recordChatRequest: vi.fn().mockResolvedValue(undefined),
 }));
 

@@ -7,6 +7,7 @@ import type { DecryptedProviderConfig } from "~/src/llm/credential-store";
 import { checkRateLimits, settleTokenUsage } from "~/src/llm/rate-limit";
 import { getModelPricing } from "~/src/metrics/cost-tracker";
 import { recordChatRequest } from "~/src/metrics/request-logger";
+import type * as RequestLogger from "~/src/metrics/request-logger";
 import { maybeDisableAfterSpend } from "~/src/metrics/spend-guard";
 import {
   audioSpeechV2,
@@ -44,7 +45,8 @@ vi.mock("~/src/metrics/cost-tracker", async (importOriginal) => ({
   getModelPricing: vi.fn(),
 }));
 
-vi.mock("~/src/metrics/request-logger", () => ({
+vi.mock("~/src/metrics/request-logger", async (importOriginal) => ({
+  ...(await importOriginal<typeof RequestLogger>()),
   recordChatRequest: vi.fn().mockResolvedValue(undefined),
 }));
 

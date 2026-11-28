@@ -2,13 +2,22 @@
 // Raw counters and gauges only; the dashboard derives rates between polls.
 import {
   metricsBufferName,
+  type BufferLiveState,
   type MetricsBuffer,
 } from "../durable/metrics-buffer";
+import { readUpstreamHealth } from "../health/upstream-health";
 import {
   latestRequestStatement,
   withKindInfo,
   type RequestLogRow,
 } from "../metrics/request-log";
+import {
+  backendStatuses,
+  LAST_ERROR_WINDOW_S,
+  lastErrorsStatement,
+  type BackendStatus,
+} from "./backend-status";
+import { inFlightEntries, type InFlightEntry } from "./in-flight";
 import { modelActivity, type ModelActivity } from "./model-activity";
 import {
   parsePrometheus,
@@ -16,7 +25,7 @@ import {
   promValue,
   type PromSample,
 } from "./prometheus";
-import { vpcProviders } from "./provider-binding";
+import { vpcProviders, type VpcProvider } from "./provider-binding";
 import {
   fetchLiveText,
   hostBinding,
@@ -97,6 +106,10 @@ export interface LiveSnapshot {
   throughput: ThroughputPoint[];
   /** [fork] W22: per-model busy time and stats over the same 10 minutes. */
   models: ModelActivity[];
+  /** [fork] W24: every call sent upstream and not yet answered, oldest first. */
+  inFlight: InFlightEntry[];
+  /** [fork] W24: one status line per vpc provider. */
+  backends: BackendStatus[];
 }
 
 const THROUGHPUT_WINDOW_S = 600;
@@ -246,8 +259,9 @@ async function timedFetch(
 }
 
 /**
- * The last request and the throughput series, in one D1 batch. Throughput is
- * only for the org's vpc providers (none: no series).
+ * The last request, the throughput series and each provider's last error, in
+ * one D1 batch, plus the buffer's pending rows and in-flight calls in one DO
+ * call. Throughput and errors are only for the org's vpc providers.
  */
 async function readRequestLog(
   env: Env,
@@ -257,22 +271,33 @@ async function readRequestLog(
   lastRequest: RequestLogRow | null;
   throughput: ThroughputPoint[];
   models: ModelActivity[];
+  providers: VpcProvider[];
+  lastErrors: unknown[];
+  inFlight: InFlightEntry[];
 }> {
   const to =
     (Math.floor(nowMs / 1000 / THROUGHPUT_BUCKET_S) + 1) * THROUGHPUT_BUCKET_S;
   const from = to - THROUGHPUT_WINDOW_S;
-  const providers = (await vpcProviders(env, organizationId)).map(
-    (p) => p.provider,
-  );
-  const [[last, rows], pending] = await Promise.all([
+  const vpc = await vpcProviders(env, organizationId);
+  const providers = vpc.map((p) => p.provider);
+  const [[last, rows, errors], buffered] = await Promise.all([
     env.DB.batch([
       latestRequestStatement(env, organizationId),
       ...(providers.length > 0
-        ? [throughputRowsStatement(env, organizationId, providers, from, to)]
+        ? [
+            throughputRowsStatement(env, organizationId, providers, from, to),
+            lastErrorsStatement(
+              env,
+              organizationId,
+              providers,
+              Math.floor(nowMs / 1000) - LAST_ERROR_WINDOW_S,
+            ),
+          ]
         : []),
     ]),
-    bufferedThroughputRows(env, organizationId, providers, from, to),
+    bufferedLiveState(env, organizationId, providers, from, to),
   ]);
+  const pending = buffered.rows;
   const raw = last.results[0] as unknown as
     Omit<RequestLogRow, "kind_unit" | "kind_label"> | undefined;
   const lastRequest = raw ? withKindInfo(raw) : null;
@@ -288,30 +313,33 @@ async function readRequestLog(
       ? spreadThroughput(merged, from, to, THROUGHPUT_BUCKET_S)
       : [],
     models: modelActivity(merged, providers, from, to, THROUGHPUT_BUCKET_S),
+    providers: vpc,
+    lastErrors: errors?.results ?? [],
+    inFlight: inFlightEntries(buffered.inFlight, nowMs),
   };
 }
 
 /**
  * Finished requests still in the org's MetricsBuffer (flushed to D1 only once
- * a minute). Best effort: a missing binding or failed call gives no rows, so
- * the series falls back to D1 alone.
+ * a minute) and the calls in flight ([fork] W24). Best effort: a missing
+ * binding or failed call gives neither, so the series falls back to D1 alone.
  */
-async function bufferedThroughputRows(
+async function bufferedLiveState(
   env: Env,
   organizationId: string,
   providers: string[],
   from: number,
   to: number,
-): Promise<ThroughputRequest[]> {
+): Promise<BufferLiveState> {
   const ns = (env as { METRICS_BUFFER?: DurableObjectNamespace<MetricsBuffer> })
     .METRICS_BUFFER;
-  if (!ns || providers.length === 0) return [];
+  if (!ns) return { rows: [], inFlight: [] };
   try {
     const stub = ns.get(ns.idFromName(metricsBufferName(organizationId)));
-    return await stub.throughputRows(organizationId, providers, from, to);
+    return await stub.liveState(organizationId, providers, from, to);
   } catch (err) {
-    console.error("MetricsBuffer throughput read failed", err);
-    return [];
+    console.error("MetricsBuffer live read failed", err);
+    return { rows: [], inFlight: [] };
   }
 }
 
@@ -322,14 +350,15 @@ export async function buildLiveSnapshot(
 ): Promise<LiveSnapshot> {
   const inference = inferenceBinding(env, organizationId);
   const host = hostBinding(env, organizationId);
-  const [health, inferenceMetrics, hostMetrics, requestLog] = await Promise.all(
-    [
+  const [health, inferenceMetrics, hostMetrics, requestLog, upstreams] =
+    await Promise.all([
       timedFetch(inference, "/health"),
       timedFetch(inference, "/metrics"),
       timedFetch(host, "/metrics"),
       readRequestLog(env, organizationId, Date.now()),
-    ],
-  );
+      readUpstreamHealth(env, organizationId),
+    ]);
+  const { providers, lastErrors, ...log } = requestLog;
   return {
     at: Date.now(),
     inference: inference
@@ -341,6 +370,7 @@ export async function buildLiveSnapshot(
         )
       : null,
     host: host ? toHost(host.name, hostMetrics.text, hostMetrics.at) : null,
-    ...requestLog,
+    ...log,
+    backends: backendStatuses(providers, upstreams, log.inFlight, lastErrors),
   };
 }

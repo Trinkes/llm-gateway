@@ -1,8 +1,15 @@
+import type { InFlightCall } from "../live/in-flight";
 import {
   throughputRowsBindings,
   throughputRowsSql,
   type ThroughputRequest,
 } from "../live/throughput";
+import {
+  createInFlightTable,
+  endInFlight,
+  listInFlight,
+  startInFlight,
+} from "./in-flight-store";
 import { DurableObject } from "cloudflare:workers";
 
 export interface BufferedMetric {
@@ -48,6 +55,12 @@ interface MetricRow {
   ttft_ms: number | null;
   decode_ms: number | null;
   units: number | null; // [fork] W17
+}
+
+/** [fork] W24: what the Live snapshot reads from the buffer in one call. */
+export interface BufferLiveState {
+  rows: ThroughputRequest[];
+  inFlight: InFlightCall[];
 }
 
 /** DO name of an organization's buffer shard (writers and readers must agree). */
@@ -122,6 +135,7 @@ export class MetricsBuffer extends DurableObject {
         "ALTER TABLE metrics_buffer ADD COLUMN units INTEGER",
       );
     }
+    createInFlightTable(this.ctx.storage.sql); // [fork] W24
     this.schemaReady = true;
   }
 
@@ -130,8 +144,13 @@ export class MetricsBuffer extends DurableObject {
     if (url.pathname.startsWith("/push")) {
       if (request.method !== "POST")
         return new Response("Method Not Allowed", { status: 405 });
-      const body = (await request.json()) as { entries: BufferedMetric[] };
+      const body = (await request.json()) as {
+        entries: BufferedMetric[];
+        /** [fork] W24: in-flight calls these rows end. */
+        ended?: string[];
+      };
       const accepted = await this.push(body.entries ?? []);
+      this.endCalls(body.ended ?? []);
       if (this.size() >= FLUSH_THRESHOLD) {
         await this.flush();
       }
@@ -267,6 +286,33 @@ export class MetricsBuffer extends DurableObject {
         ...throughputRowsBindings(orgId, providers, from, to),
       )
       .toArray() as unknown as ThroughputRequest[];
+  }
+
+  /** [fork] W24: register a call sent upstream (RPC, fire and forget). */
+  startCall(call: InFlightCall): void {
+    this.ensureTable();
+    startInFlight(this.ctx.storage.sql, call, Date.now());
+  }
+
+  /** [fork] W24: the calls these request rows answered are over. */
+  endCalls(ids: string[]): void {
+    if (ids.length === 0) return;
+    this.ensureTable();
+    endInFlight(this.ctx.storage.sql, ids, Date.now());
+  }
+
+  /** [fork] W24: buffered throughput rows and the calls in flight (RPC). */
+  liveState(
+    orgId: string,
+    providers: string[],
+    from: number,
+    to: number,
+  ): BufferLiveState {
+    this.ensureTable();
+    return {
+      rows: this.throughputRows(orgId, providers, from, to),
+      inFlight: listInFlight(this.ctx.storage.sql, Date.now()),
+    };
   }
 
   size(): number {

@@ -44,7 +44,11 @@ import {
 import { resolveFetcher, type UpstreamFetcher } from "../llm/transport";
 import { V1OpenAICompatibleClient } from "../llm/v1-provider";
 import type { TokenUsage } from "../metrics/cost-tracker";
-import { recordChatRequest } from "../metrics/request-logger";
+import {
+  abandonAttempt,
+  recordChatRequest,
+  startAttempt,
+} from "../metrics/request-logger";
 import { maybeDisableAfterSpend } from "../metrics/spend-guard";
 import { SseOutputDetector } from "../metrics/sse-output-detector";
 import { StreamTimer, type StreamTimings } from "../metrics/stream-timer";
@@ -413,14 +417,14 @@ export async function chatCompletionsV2(
       ? await responseCacheKey(organizationId, stableStringify(chatBody))
       : null;
 
-  const attempt = {
+  // [fork] W24: shown on the Live page as in flight until recorded.
+  const attempt = startAttempt(env, ctx, {
     organizationId,
     apiKeyId: apiKeyAuth.keyId,
-    startedAt: Date.now(),
     provider: providerName,
     model: modelId,
-    method: "chat" as const,
-  };
+    method: "chat",
+  });
   const record = (outcome: {
     statusCode: number;
     usage?: TokenUsage | null;
@@ -464,6 +468,7 @@ export async function chatCompletionsV2(
   if (vertexExpressMode) {
     const apiKey = config.keys[0];
     if (!apiKey) {
+      abandonAttempt(env, ctx, attempt); // [fork] W24
       return errorBody(
         "not_configured",
         "Google Vertex Express Mode requires an API key",
@@ -854,6 +859,7 @@ export async function chatCompletionsV2(
       });
     } catch (err) {
       log.error(`[chat-completions] Vertex setup failed`, err);
+      abandonAttempt(env, ctx, attempt); // [fork] W24
       return errorBody(
         "not_configured",
         err instanceof Error ? err.message : "Vertex AI is not configured",
@@ -866,6 +872,7 @@ export async function chatCompletionsV2(
       fetcher = resolveFetcher(env, config.settings, organizationId);
     } catch (err) {
       log.warn(`[chat-completions] Transport not configured`, err);
+      abandonAttempt(env, ctx, attempt); // [fork] W24
       return errorBody("not_configured", (err as Error).message);
     }
     client = new V1OpenAICompatibleClient({

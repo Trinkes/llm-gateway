@@ -260,6 +260,50 @@ export interface LiveSnapshot {
   throughput: ThroughputPoint[];
   /** [fork] W22: per-model busy time and stats over the same 10 minutes. */
   models: ModelActivity[];
+  /** [fork] W24: calls sent upstream and not yet answered, oldest first. */
+  inFlight: InFlightEntry[];
+  /** [fork] W24: one status line per vpc provider. */
+  backends: BackendStatus[];
+}
+
+// [fork] W24: in-flight calls and backend status (mirror src/live/in-flight.ts
+// and src/live/backend-status.ts).
+export interface InFlightEntry {
+  id: string;
+  provider: string;
+  model: string;
+  kind: string;
+  label: string;
+  unit: KindUnit;
+  /** Epoch ms. */
+  startedAt: number;
+  /** `queued` only where the backend serves one call at a time. */
+  state: "running" | "queued";
+  /** 0 for the call being served; n for the n-th call waiting behind it. */
+  position: number;
+  elapsedMs: number;
+}
+
+export interface LastError {
+  /** Unix seconds. */
+  timestamp: number;
+  statusCode: number;
+  kind: string;
+  model: string;
+  message: string | null;
+}
+
+export interface BackendStatus {
+  provider: string;
+  binding: string;
+  health: "ok" | "down" | "unknown";
+  /** Unix seconds; null when never checked. */
+  checkedAt: number | null;
+  activity: "idle" | "busy" | "queued";
+  running: number;
+  queued: number;
+  longestMs: number | null;
+  lastError: LastError | null;
 }
 
 // [fork] W22: per-model activity (mirrors src/live/model-activity.ts).

@@ -28,6 +28,7 @@ interface ImageRequestBody {
 const IMAGE_GENERATIONS: VpcRouteSpec = {
   kind: "image",
   what: "image generations",
+  label: "Image generation",
   heartbeat: true,
   priced: true,
   async parse(request): Promise<RouteRequest | Response> {

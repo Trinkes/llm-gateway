@@ -1,3 +1,6 @@
+import { inFlightLabel } from "../live/in-flight";
+import { trackInFlight, untrackInFlight } from "../live/in-flight-tracker";
+import { newUuid } from "../utils/crypto";
 import { pushMetric, MetricDraft } from "./collector";
 import { computeCostUsd, getModelPricing, TokenUsage } from "./cost-tracker";
 import type { StreamTimings } from "./stream-timer";
@@ -9,6 +12,47 @@ export interface ChatAttempt {
   provider: string;
   model: string;
   method: string; // [fork] W15, W17: request kind, see request-kinds.ts
+  /** [fork] W24: the Live page's in-flight entry this attempt ends. */
+  inFlightId?: string;
+}
+
+/**
+ * [fork] W24: start an attempt now and show it on the Live page as in
+ * flight until its request row is recorded. `label` names what the call
+ * does when its kind alone does not (image edits share the `image` kind).
+ */
+export function startAttempt(
+  env: Env,
+  ctx: { waitUntil(promise: Promise<unknown>): void },
+  fields: Omit<ChatAttempt, "startedAt" | "inFlightId">,
+  label?: string,
+): ChatAttempt {
+  const id = newUuid();
+  const attempt: ChatAttempt = {
+    ...fields,
+    startedAt: Date.now(),
+    inFlightId: id,
+  };
+  trackInFlight(env, ctx, attempt.organizationId, {
+    id,
+    provider: attempt.provider,
+    model: attempt.model,
+    kind: attempt.method,
+    label: inFlightLabel(attempt.method, label),
+    startedAt: attempt.startedAt,
+  });
+  return attempt;
+}
+
+/** [fork] W24: the attempt ends without a request row (a setup error). */
+export function abandonAttempt(
+  env: Env,
+  ctx: { waitUntil(promise: Promise<unknown>): void },
+  attempt: ChatAttempt,
+): void {
+  if (attempt.inFlightId) {
+    untrackInFlight(env, ctx, attempt.organizationId, attempt.inFlightId);
+  }
 }
 
 const EMPTY_USAGE: TokenUsage = {
@@ -69,6 +113,7 @@ export async function recordChatRequest(
     ttft_ms: outcome.timings?.ttftMs ?? null,
     decode_ms: outcome.timings?.decodeMs ?? null,
     units: outcome.units ?? null,
+    in_flight_id: attempt.inFlightId ?? null,
   };
   await pushMetric(env, draft);
 }

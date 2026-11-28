@@ -25,6 +25,8 @@ export interface MetricDraft {
   decode_ms?: number | null;
   /** [fork] W17: count of the kind's own unit when it is not tokens. */
   units?: number | null;
+  /** [fork] W24: the in-flight call this row ends (not stored in the row). */
+  in_flight_id?: string | null;
 }
 
 function normalize(draft: MetricDraft): BufferedMetric {
@@ -102,7 +104,10 @@ export async function pushMetric(env: Env, draft: MetricDraft): Promise<void> {
       );
       const res = await stub.fetch("http://internal/push", {
         method: "POST",
-        body: JSON.stringify({ entries: [row] }),
+        body: JSON.stringify({
+          entries: [row],
+          ...(draft.in_flight_id ? { ended: [draft.in_flight_id] } : {}),
+        }),
       });
       if (!res.ok) throw new Error(`metrics buffer push failed: ${res.status}`);
       return;

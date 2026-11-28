@@ -255,3 +255,72 @@ describe("MetricsBuffer DO", () => {
     expect(await s.throughputRows(ORG, [], 0, 10)).toEqual([]);
   });
 });
+
+// [fork] W24: calls in flight.
+describe("MetricsBuffer in-flight calls", () => {
+  function call(id: string, startedAt = Date.now()) {
+    return {
+      id,
+      provider: "local-m5-image",
+      model: "qwen-image",
+      kind: "image",
+      label: "Image generation",
+      startedAt,
+    };
+  }
+
+  it("lists a started call until the row that ends it is pushed", async () => {
+    const s = await stub();
+    await s.startCall(call("a"));
+    await s.startCall(call("b"));
+    let state = await s.liveState(ORG, [], 0, 10);
+    expect(state.rows).toEqual([]);
+    expect(state.inFlight.map((c) => c.id)).toEqual(["a", "b"]);
+    expect(state.inFlight[0]).toMatchObject({
+      provider: "local-m5-image",
+      model: "qwen-image",
+      kind: "image",
+      label: "Image generation",
+    });
+
+    await s.fetch("http://internal/push", {
+      method: "POST",
+      body: JSON.stringify({ entries: [metric()], ended: ["a"] }),
+    });
+    state = await s.liveState(ORG, [], 0, 10);
+    expect(state.inFlight.map((c) => c.id)).toEqual(["b"]);
+    await s.endCalls([]);
+    await s.endCalls(["b"]);
+    expect((await s.liveState(ORG, [], 0, 10)).inFlight).toEqual([]);
+  });
+
+  it("ignores a start that arrives after its end", async () => {
+    const s = await stub();
+    await s.endCalls(["late"]);
+    await s.startCall(call("late"));
+    expect((await s.liveState(ORG, [], 0, 10)).inFlight).toEqual([]);
+  });
+
+  it("drops calls too old to still be running", async () => {
+    const s = await stub();
+    await s.startCall(call("lost", Date.now() - 16 * 60_000));
+    await s.startCall(call("fresh"));
+    const ids = (await s.liveState(ORG, [], 0, 10)).inFlight.map((c) => c.id);
+    expect(ids).toEqual(["fresh"]);
+    await runInDurableObject(s, async (_i, state) => {
+      const rows = state.storage.sql
+        .exec("SELECT id FROM in_flight")
+        .toArray()
+        .map((r) => r.id);
+      expect(rows).toEqual(["fresh"]);
+    });
+  });
+
+  it("returns buffered throughput rows with the calls", async () => {
+    const s = await stub();
+    const now = Math.floor(Date.now() / 1000);
+    await s.push([metric({ provider: "box", timestamp: now })]);
+    const state = await s.liveState(ORG, ["box"], now - 60, now + 10);
+    expect(state.rows).toHaveLength(1);
+  });
+});

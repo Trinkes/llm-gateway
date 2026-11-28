@@ -13,7 +13,7 @@ import {
 } from "../llm/provider-registry";
 import { resolveFetcher, type UpstreamFetcher } from "../llm/transport";
 import { V1OpenAICompatibleClient } from "../llm/v1-provider";
-import { recordChatRequest, type ChatAttempt } from "../metrics/request-logger";
+import { recordChatRequest, startAttempt } from "../metrics/request-logger";
 import { ApiKeyAuth } from "../types";
 
 export interface EmbeddingsInput {
@@ -110,14 +110,13 @@ export async function embeddingsV2(input: EmbeddingsInput): Promise<Response> {
         : undefined,
   });
   // [fork] W17: one `embedding` row per upstream call, like chat.
-  const attempt: ChatAttempt = {
+  const attempt = startAttempt(env, ctx, {
     organizationId,
     apiKeyId: apiKeyAuth.keyId,
-    startedAt: Date.now(),
     provider,
     model: model,
     method: "embedding",
-  };
+  });
   // [fork] W17
   const record = (outcome: Parameters<typeof recordChatRequest>[2]) =>
     ctx.waitUntil(

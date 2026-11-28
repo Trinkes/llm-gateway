@@ -25,7 +25,7 @@ import {
   getModelPricing,
   type TokenUsage,
 } from "../metrics/cost-tracker";
-import { recordChatRequest, type ChatAttempt } from "../metrics/request-logger";
+import { recordChatRequest, startAttempt } from "../metrics/request-logger";
 import { maybeDisableAfterSpend } from "../metrics/spend-guard";
 import { ApiKeyAuth } from "../types";
 
@@ -71,6 +71,8 @@ export interface VpcRouteSpec {
   kind: string;
   /** Plural noun for error messages, e.g. "image generations". */
   what: string;
+  /** [fork] W24: Live page label of a call, when the kind's is not enough. */
+  label?: string;
   /** Read and validate the client's request; a Response is a 4xx to return. */
   parse(request: Request): Promise<RouteRequest | Response>;
   /** Refuse a provider whose settings do not enable this route. */
@@ -229,14 +231,19 @@ export async function serveVpcRoute(
     },
   });
 
-  const attempt: ChatAttempt = {
-    organizationId,
-    apiKeyId: apiKeyAuth.keyId,
-    startedAt: Date.now(),
-    provider,
-    model,
-    method: spec.kind,
-  };
+  // [fork] W24: shown on the Live page as in flight until recorded.
+  const attempt = startAttempt(
+    env,
+    ctx,
+    {
+      organizationId,
+      apiKeyId: apiKeyAuth.keyId,
+      provider,
+      model,
+      method: spec.kind,
+    },
+    spec.label,
+  );
   // [fork] W21: what a successful request is charged, from its reply when
   // the spec reads one, else `tokens` as output tokens (images).
   const { replyUsage } = spec;

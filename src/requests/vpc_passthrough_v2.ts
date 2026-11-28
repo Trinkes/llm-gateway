@@ -87,6 +87,7 @@ function postTo(path: string): VpcRouteSpec["send"] {
 const IMAGE_EDITS: VpcRouteSpec = {
   kind: "image",
   what: "image edits",
+  label: "Image edit",
   heartbeat: true,
   priced: true,
   // An upstream that crashes on edits must never be reached by accident.

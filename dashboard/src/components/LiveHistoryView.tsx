@@ -10,6 +10,7 @@ import {
   historySubtitle,
 } from "../lib/liveChart";
 import { summarize, type HistoryPoint } from "../lib/liveHistory";
+import { busyBands } from "../lib/liveInFlight";
 import { LiveGauge } from "./LiveGauge";
 import { LiveModelsCard } from "./LiveModelsCard";
 import { LiveTempChart } from "./LiveTempChart";
@@ -104,7 +105,15 @@ export function LiveHistoryView({
           </div>
         }
       >
-        {stored ? <LiveThroughputChart data={data} domain={domain} /> : empty}
+        {stored ? (
+          <LiveThroughputChart
+            data={data}
+            domain={domain}
+            bands={busyBands(history.models, [], history.bucketS, domain[1])}
+          />
+        ) : (
+          empty
+        )}
       </Card>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
