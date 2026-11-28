@@ -10,6 +10,22 @@ export function fileToDataUrl(file: Blob): Promise<string> {
   });
 }
 
+/**
+ * Image files from a paste. Browsers name every clipboard image `image.png`,
+ * so each one gets a distinct `pasted-<stamp>-<n>.<ext>` name (the edit
+ * upload sends them as separate form parts and the curl preview lists names).
+ */
+export function pastedImages(files: Iterable<File>, stamp: number): File[] {
+  return [...files]
+    .filter((f) => f.type.startsWith("image/"))
+    .map((f, i) => {
+      const ext = f.type.slice("image/".length).split("+")[0] || "png";
+      return new File([f], `pasted-${stamp}-${i + 1}.${ext}`, {
+        type: f.type,
+      });
+    });
+}
+
 const IMAGE_MIME: Record<string, string> = {
   png: "image/png",
   jpeg: "image/jpeg",

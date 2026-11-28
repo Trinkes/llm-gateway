@@ -1,11 +1,11 @@
 // [fork] W23: image generations and image edits in the playground.
-import { imageSrc } from "../lib/playgroundFiles";
+import { imageSrc, pastedImages } from "../lib/playgroundFiles";
 import { useGatewayCall } from "../lib/useGatewayCall";
 import { PlaygroundCallMeta } from "./PlaygroundCallMeta";
 import { PlaygroundSettings } from "./PlaygroundSettings";
 import { Textarea } from "./Textarea";
 import { Button, Input, Label } from "./ui";
-import { Download, ImageIcon, ImagePlus, Square, Wand2 } from "lucide-react";
+import { Download, ImageIcon, ImagePlus, Square, Wand2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 const SIZES = ["1024x1024", "1344x768", "768x1344", "512x512", "auto"];
@@ -43,6 +43,23 @@ export function PlaygroundImage({
     [sources],
   );
   useEffect(() => () => previews.forEach(URL.revokeObjectURL), [previews]);
+
+  // Edit mode: an image pasted anywhere on the page (Cmd/Ctrl+V) is added
+  // as a source. Text pastes are left alone.
+  useEffect(() => {
+    if (!edit) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const images = pastedImages(e.clipboardData?.files ?? [], Date.now());
+      if (images.length === 0) return;
+      e.preventDefault();
+      setSources((prev) => [...prev, ...images]);
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [edit]);
+
+  const removeSource = (index: number) =>
+    setSources((prev) => prev.filter((_, i) => i !== index));
 
   const run = async () => {
     if (!model || !prompt.trim() || (edit && sources.length === 0)) return;
@@ -128,25 +145,42 @@ export function PlaygroundImage({
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50">
               <ImagePlus size={14} />
               {sources.length
-                ? `${sources.length} image${sources.length > 1 ? "s" : ""} chosen`
+                ? `${sources.length} image${sources.length > 1 ? "s" : ""} · add more`
                 : "Choose images"}
               <input
                 type="file"
                 accept="image/*"
                 multiple
                 className="hidden"
-                onChange={(e) => setSources([...(e.target.files ?? [])])}
+                onChange={(e) => {
+                  const picked = [...(e.target.files ?? [])];
+                  setSources((prev) => [...prev, ...picked]);
+                  e.target.value = "";
+                }}
               />
             </label>
+            <span className="ml-2 text-xs text-gray-500">
+              or paste an image (Ctrl/⌘+V)
+            </span>
             {previews.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-2">
-                {previews.map((src) => (
-                  <img
-                    key={src}
-                    src={src}
-                    alt=""
-                    className="h-24 rounded object-cover"
-                  />
+                {previews.map((src, i) => (
+                  <div key={src} className="relative">
+                    <img
+                      src={src}
+                      alt={sources[i]?.name ?? ""}
+                      className="h-24 rounded object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeSource(i)}
+                      aria-label={`Remove ${sources[i]?.name ?? "image"}`}
+                      title="Remove"
+                      className="absolute right-1 top-1 rounded-full bg-black/60 p-0.5 text-white hover:bg-black/80"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
                 ))}
               </div>
             )}

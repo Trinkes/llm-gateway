@@ -3,6 +3,7 @@ import { buildCurl } from "../../../dashboard/src/lib/playgroundCurl";
 import {
   audioExtension,
   imageSrc,
+  pastedImages,
 } from "../../../dashboard/src/lib/playgroundFiles";
 import {
   errorText,
@@ -199,5 +200,31 @@ describe("playground file helpers", () => {
   it("names opus audio .ogg", () => {
     expect(audioExtension("opus")).toBe("ogg");
     expect(audioExtension("mp3")).toBe("mp3");
+  });
+});
+
+describe("pastedImages", () => {
+  it("keeps only images and gives each a distinct name", () => {
+    const files = [
+      new File(["a"], "image.png", { type: "image/png" }),
+      new File(["t"], "notes.txt", { type: "text/plain" }),
+      new File(["b"], "image.png", { type: "image/jpeg" }),
+      new File(["c"], "image.png", { type: "image/svg+xml" }),
+    ];
+    const out = pastedImages(files, 42);
+    expect(out.map((f) => f.name)).toEqual([
+      "pasted-42-1.png",
+      "pasted-42-2.jpeg",
+      "pasted-42-3.svg",
+    ]);
+    expect(out.map((f) => f.type)).toEqual([
+      "image/png",
+      "image/jpeg",
+      "image/svg+xml",
+    ]);
+  });
+
+  it("returns nothing for a text-only paste", () => {
+    expect(pastedImages([], 1)).toEqual([]);
   });
 });
