@@ -110,6 +110,21 @@ export interface AlertsView {
   thresholdReached: string | null;
 }
 
+// [fork] W24: GET /api/metrics/kinds (mirrors src/metrics/kind-model-stats.ts).
+export interface KindModelStat {
+  kind: string;
+  unit: KindUnit;
+  label: string;
+  provider: string;
+  model: string;
+  requests: number;
+  errors: number;
+  errorRate: number;
+  /** Successful requests only; null without any. */
+  p50Ms: number | null;
+  p95Ms: number | null;
+}
+
 export interface LatencyStat {
   provider: string;
   /** [fork] W17: kind with its unit and label. */

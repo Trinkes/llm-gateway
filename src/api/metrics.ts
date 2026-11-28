@@ -2,6 +2,10 @@ import type { AppBindings } from "../app";
 import { cacheUsageByModel, spendForRange } from "../metrics/cost-tracker";
 import { keyDetailUsage } from "../metrics/key-detail";
 import { usageByKey } from "../metrics/key-usage";
+import {
+  kindModelRowsStatement,
+  kindModelStats,
+} from "../metrics/kind-model-stats";
 import { percentile } from "../metrics/percentile";
 import { kindInfo } from "../metrics/request-kinds";
 import {
@@ -115,6 +119,23 @@ metricsRouter.get("/latency", async (c) => {
   );
 
   return c.json({ start, end, latency });
+});
+
+// [fork] W24: GET /api/metrics/kinds — requests, error rate and latency
+// p50/p95 per kind + provider + model over the window.
+metricsRouter.get("/kinds", async (c) => {
+  const orgId = c.get("session")!.organizationId!;
+  const { start, end, provider } = rangeParams(c);
+  const invalid = validateRange(start, end);
+  if (invalid) return c.json({ error: invalid }, 400);
+  const { results } = await kindModelRowsStatement(
+    c.env,
+    orgId,
+    start,
+    end,
+    provider,
+  ).all();
+  return c.json({ start, end, kinds: kindModelStats(results) });
 });
 
 // GET /api/metrics/cache — prompt-cache behavior per provider + model over

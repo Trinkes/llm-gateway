@@ -1,3 +1,4 @@
+import { KindModelStatsCard } from "../components/KindModelStatsCard";
 import { KindUsageCard } from "../components/KindUsageCard";
 import { RequestCacheBadge } from "../components/RequestCacheBadge";
 import { RequestStatusBadge } from "../components/RequestStatusBadge";
@@ -16,6 +17,7 @@ import { apiGet } from "../lib/api";
 import {
   CacheUsageRow,
   KeyUsage,
+  KindModelStat,
   LatencyStat,
   RequestFacet,
   RequestRow,
@@ -98,6 +100,13 @@ export function AnalyticsPage() {
     placeholderData: keepPreviousData,
     queryFn: () =>
       apiGet<{ latency: LatencyStat[] }>(`/api/metrics/latency?${windowQuery}`),
+  });
+  // [fork] W24
+  const kindStats = useQuery({
+    queryKey: ["analytics-kinds", windowQuery],
+    placeholderData: keepPreviousData,
+    queryFn: () =>
+      apiGet<{ kinds: KindModelStat[] }>(`/api/metrics/kinds?${windowQuery}`),
   });
   const speed = useQuery({
     queryKey: ["analytics-speed", windowQuery],
@@ -324,6 +333,8 @@ export function AnalyticsPage() {
           </div>
         )}
       </Card>
+
+      <KindModelStatsCard stats={kindStats.data?.kinds ?? []} />
 
       <Card
         title="Latency by provider"
