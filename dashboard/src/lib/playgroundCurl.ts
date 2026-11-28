@@ -7,7 +7,7 @@ export type CurlBody =
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** Truncate long strings (data URLs, base64) so the command stays readable. */
-function shorten(value: unknown): unknown {
+export function shorten(value: unknown): unknown {
   if (typeof value === "string") {
     return value.length > 200
       ? `${value.slice(0, 64)}…(${value.length} chars)`

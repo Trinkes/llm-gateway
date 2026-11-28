@@ -7,6 +7,7 @@ import { PlaygroundEmbeddings } from "../components/PlaygroundEmbeddings";
 import { PlaygroundImage } from "../components/PlaygroundImage";
 import { PlaygroundModelPicker } from "../components/PlaygroundModelPicker";
 import { PlaygroundSpeech } from "../components/PlaygroundSpeech";
+import { PlaygroundTraces } from "../components/PlaygroundTraces";
 import { PlaygroundTranscription } from "../components/PlaygroundTranscription";
 import { Badge, Label } from "../components/ui";
 import { errorText, gatewayFetch, playgroundKey } from "../lib/playgroundKey";
@@ -186,6 +187,8 @@ export function PlaygroundPage() {
           {panelFor(m, modelFor(m))}
         </div>
       ))}
+
+      <PlaygroundTraces />
     </div>
   );
 }
