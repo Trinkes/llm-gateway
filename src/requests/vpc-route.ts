@@ -238,6 +238,7 @@ export async function serveVpcRoute(
     {
       organizationId,
       apiKeyId: apiKeyAuth.keyId,
+      apiKeyName: apiKeyAuth.name,
       provider,
       model,
       method: spec.kind,

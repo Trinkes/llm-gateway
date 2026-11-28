@@ -15,10 +15,16 @@ export function createInFlightTable(sql: SqlStorage): void {
       model TEXT NOT NULL DEFAULT '',
       kind TEXT NOT NULL DEFAULT '',
       label TEXT NOT NULL DEFAULT '',
+      key_name TEXT,
       started_at INTEGER NOT NULL,
       ended_at INTEGER
     )`,
   );
+  // Shards created before the key_name column.
+  const cols = sql.exec("PRAGMA table_info(in_flight)").toArray();
+  if (!cols.some((c) => c.name === "key_name")) {
+    sql.exec("ALTER TABLE in_flight ADD COLUMN key_name TEXT");
+  }
 }
 
 /** Drop tombstones and calls too old to still be running. */
@@ -40,13 +46,14 @@ export function startInFlight(
   prune(sql, nowMs);
   sql.exec(
     `INSERT OR IGNORE INTO in_flight
-       (id, provider, model, kind, label, started_at, ended_at)
-     VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+       (id, provider, model, kind, label, key_name, started_at, ended_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
     call.id,
     call.provider,
     call.model,
     call.kind,
     call.label,
+    call.keyName,
     call.startedAt,
   );
 }
@@ -74,7 +81,8 @@ export function endInFlight(
 export function listInFlight(sql: SqlStorage, nowMs: number): InFlightCall[] {
   return sql
     .exec(
-      `SELECT id, provider, model, kind, label, started_at AS startedAt
+      `SELECT id, provider, model, kind, label, key_name AS keyName,
+              started_at AS startedAt
          FROM in_flight
         WHERE ended_at IS NULL AND started_at >= ?
         ORDER BY started_at, id`,

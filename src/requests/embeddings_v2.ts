@@ -113,6 +113,7 @@ export async function embeddingsV2(input: EmbeddingsInput): Promise<Response> {
   const attempt = startAttempt(env, ctx, {
     organizationId,
     apiKeyId: apiKeyAuth.keyId,
+    apiKeyName: apiKeyAuth.name,
     provider,
     model: model,
     method: "embedding",

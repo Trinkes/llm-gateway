@@ -195,7 +195,8 @@ describe("startAttempt", () => {
       w.ctx,
       {
         organizationId: org,
-        apiKeyId: null,
+        apiKeyId: "key_hermes",
+        apiKeyName: "hermes",
         provider: "local-m5-image",
         model: "qwen-image",
         method: "image",
@@ -209,6 +210,7 @@ describe("startAttempt", () => {
       id: a.inFlightId,
       kind: "image",
       label: "Image edit",
+      keyName: "hermes",
       startedAt: a.startedAt,
     });
     await recordChatRequest(env, a, { statusCode: 200 });
@@ -222,6 +224,7 @@ describe("startAttempt", () => {
     const a = startAttempt(env, w.ctx, {
       organizationId: org,
       apiKeyId: null,
+      apiKeyName: null,
       provider: "local-m5",
       model: "halogen",
       method: "chat",
@@ -229,6 +232,7 @@ describe("startAttempt", () => {
     await w.settle();
     const [entry] = (await buffer(org).liveState(org, [], 0, 1)).inFlight;
     expect(entry.label).toBe("Chat");
+    expect(entry.keyName).toBeNull();
     abandonAttempt(env, w.ctx, a);
     await w.settle();
     expect(await inFlightIds(org)).toEqual([]);
@@ -241,6 +245,7 @@ describe("startAttempt", () => {
     const a = startAttempt(envNoBuffer, w.ctx, {
       organizationId: ORG,
       apiKeyId: null,
+      apiKeyName: null,
       provider: "openai",
       model: "gpt-4o",
       method: "chat",
@@ -262,6 +267,7 @@ describe("startAttempt", () => {
     startAttempt(broken, w.ctx, {
       organizationId: ORG,
       apiKeyId: null,
+      apiKeyName: null,
       provider: "openai",
       model: "gpt-4o",
       method: "chat",

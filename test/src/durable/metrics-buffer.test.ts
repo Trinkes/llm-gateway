@@ -265,6 +265,7 @@ describe("MetricsBuffer in-flight calls", () => {
       model: "qwen-image",
       kind: "image",
       label: "Image generation",
+      keyName: "hermes",
       startedAt,
     };
   }
@@ -281,6 +282,7 @@ describe("MetricsBuffer in-flight calls", () => {
       model: "qwen-image",
       kind: "image",
       label: "Image generation",
+      keyName: "hermes",
     });
 
     await s.fetch("http://internal/push", {
@@ -292,6 +294,35 @@ describe("MetricsBuffer in-flight calls", () => {
     await s.endCalls([]);
     await s.endCalls(["b"]);
     expect((await s.liveState(ORG, [], 0, 10)).inFlight).toEqual([]);
+  });
+
+  it("adds the key name to a table created before it, keeping its calls", async () => {
+    const s = await stub();
+    await runInDurableObject(s, async (_i, state) => {
+      const { sql } = state.storage;
+      sql.exec("DROP TABLE IF EXISTS in_flight");
+      sql.exec(
+        `CREATE TABLE in_flight (
+          id TEXT PRIMARY KEY,
+          provider TEXT NOT NULL DEFAULT '',
+          model TEXT NOT NULL DEFAULT '',
+          kind TEXT NOT NULL DEFAULT '',
+          label TEXT NOT NULL DEFAULT '',
+          started_at INTEGER NOT NULL,
+          ended_at INTEGER
+        )`,
+      );
+      sql.exec(
+        "INSERT INTO in_flight (id, started_at) VALUES ('old', ?)",
+        Date.now() - 1_000,
+      );
+    });
+    await s.startCall(call("new"));
+    const { inFlight } = await s.liveState(ORG, [], 0, 10);
+    expect(inFlight.map((c) => [c.id, c.keyName])).toEqual([
+      ["old", null],
+      ["new", "hermes"],
+    ]);
   });
 
   it("ignores a start that arrives after its end", async () => {

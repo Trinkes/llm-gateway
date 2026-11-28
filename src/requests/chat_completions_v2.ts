@@ -421,6 +421,7 @@ export async function chatCompletionsV2(
   const attempt = startAttempt(env, ctx, {
     organizationId,
     apiKeyId: apiKeyAuth.keyId,
+    apiKeyName: apiKeyAuth.name,
     provider: providerName,
     model: modelId,
     method: "chat",

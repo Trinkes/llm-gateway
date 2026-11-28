@@ -13,6 +13,7 @@ function call(over: Partial<InFlightCall>): InFlightCall {
     model: "qwen-image",
     kind: "image",
     label: "Image generation",
+    keyName: null,
     startedAt: 0,
     ...over,
   };

@@ -216,6 +216,7 @@ describe("GET /api/live", () => {
       model: "qwen",
       kind: "chat",
       label: "Chat",
+      keyName: "hermes",
       startedAt,
     });
 
@@ -224,6 +225,7 @@ describe("GET /api/live", () => {
     expect(body.snapshot.inFlight).toHaveLength(1);
     expect(call).toMatchObject({
       id: "call_live",
+      keyName: "hermes",
       state: "running",
       position: 0,
       startedAt,

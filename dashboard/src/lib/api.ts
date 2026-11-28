@@ -292,6 +292,8 @@ export interface InFlightEntry {
   model: string;
   kind: string;
   label: string;
+  /** The API key's name at the start; null when not known. */
+  keyName: string | null;
   unit: KindUnit;
   /** Epoch ms. */
   startedAt: number;

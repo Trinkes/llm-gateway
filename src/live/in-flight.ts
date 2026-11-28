@@ -13,6 +13,8 @@ export interface InFlightCall {
   kind: string;
   /** What the call does when the kind alone does not say (e.g. "Image edit"). */
   label: string;
+  /** The API key's name at the start; null when not known. */
+  keyName: string | null;
   /** Epoch ms. */
   startedAt: number;
 }

@@ -19,12 +19,18 @@ export interface ChatAttempt {
 /**
  * [fork] W24: start an attempt now and show it on the Live page as in
  * flight until its request row is recorded. `label` names what the call
- * does when its kind alone does not (image edits share the `image` kind).
+ * does when its kind alone does not (image edits share the `image` kind);
+ * `apiKeyName` is only shown there, request rows join the name by key id.
  */
 export function startAttempt(
   env: Env,
   ctx: { waitUntil(promise: Promise<unknown>): void },
-  fields: Omit<ChatAttempt, "startedAt" | "inFlightId">,
+  {
+    apiKeyName,
+    ...fields
+  }: Omit<ChatAttempt, "startedAt" | "inFlightId"> & {
+    apiKeyName: string | null;
+  },
   label?: string,
 ): ChatAttempt {
   const id = newUuid();
@@ -39,6 +45,7 @@ export function startAttempt(
     model: attempt.model,
     kind: attempt.method,
     label: inFlightLabel(attempt.method, label),
+    keyName: apiKeyName,
     startedAt: attempt.startedAt,
   });
   return attempt;

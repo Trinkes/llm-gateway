@@ -23,6 +23,7 @@ function entry(over: Partial<InFlightEntry> = {}): InFlightEntry {
     model: "qwen-image",
     kind: "image",
     label: "Image edit",
+    keyName: null,
     unit: "images",
     startedAt: 0,
     state: "running",
