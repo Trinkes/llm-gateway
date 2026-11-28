@@ -898,6 +898,66 @@ describe("imageEditsV2", () => {
     expect(fetcher.fetch).not.toHaveBeenCalled();
   });
 
+  // [fork] W30
+  it("sends an edit's prompt as given without a quality schedule", async () => {
+    const fetcher = binding();
+
+    await imageEditsV2({
+      request: formRequest("/v1/images/edits", {
+        model: "local-box/klein",
+        prompt: " add a hat ",
+        image: png(),
+        quality: "low",
+      }),
+      env: envWith(fetcher),
+      apiKeyAuth: auth,
+      ctx,
+    });
+    await settled();
+
+    const sent = fetcher.fetch.mock.calls[0][1].body as FormData;
+    expect(sent.get("prompt")).toBe(" add a hat ");
+  });
+
+  it("renders and charges an edit's quality the provider's own way", async () => {
+    mockGetProviderConfig.mockResolvedValue(
+      box({
+        imageEdits: true,
+        imageQuality: { low: { sigmas: [1, 0.5, 0], cost: 0.5 } },
+      }),
+    );
+    const fetcher = binding();
+
+    await imageEditsV2({
+      request: formRequest("/v1/images/edits", {
+        model: "local-box/klein",
+        prompt: "add a hat",
+        image: png(),
+        size: "1024x1024",
+        quality: "low",
+        n: "2",
+      }),
+      env: envWith(fetcher),
+      apiKeyAuth: auth,
+      ctx,
+    });
+    await settled();
+
+    const sent = fetcher.fetch.mock.calls[0][1].body as FormData;
+    expect(sent.getAll("prompt")).toEqual([
+      'add a hat <sd_cpp_extra_args>{"sample_params":{"custom_sigmas":[1,0.5,0]}}</sd_cpp_extra_args>',
+    ]);
+    expect(sent.getAll("image")).toHaveLength(1);
+    // Half of 4160 tokens, for 2 images.
+    expect(mockCheckRateLimits.mock.calls[0][1]).toMatchObject({
+      estimatedTokens: 4160,
+    });
+    expect(mockRecord.mock.calls[0][2].costUsd).toBeCloseTo(
+      (4160 * 40) / 1e6,
+      10,
+    );
+  });
+
   it.each(["size", "quality", "n", "model", "prompt"])(
     "refuses a repeated %s field so the upstream gets what was priced",
     async (field) => {

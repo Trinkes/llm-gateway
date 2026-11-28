@@ -448,6 +448,41 @@ describe("imageGenerationsV2", () => {
     });
   });
 
+  // [fork] W30
+  it("renders and charges a quality the provider's own way", async () => {
+    mockGetProviderConfig.mockResolvedValue({
+      ...imageBox,
+      settings: {
+        ...imageBox.settings,
+        imageQuality: { low: { sigmas: [1, 0.5, 0], cost: 0.5 } },
+      },
+    });
+    const binding = { fetch: vi.fn().mockResolvedValue(imageResponse()) };
+
+    await generate(boxEnv(binding), {
+      body: {
+        model: "local-box/z-image-turbo",
+        prompt: "a cat",
+        size: "1024x1024",
+        quality: "low",
+        n: 2,
+      },
+    });
+    await settled();
+
+    expect(JSON.parse(binding.fetch.mock.calls[0][1].body).prompt).toBe(
+      'a cat <sd_cpp_extra_args>{"sample_params":{"custom_sigmas":[1,0.5,0]}}</sd_cpp_extra_args>',
+    );
+    // Half of 4160 tokens, for 2 images.
+    expect(mockCheckRateLimits.mock.calls[0][1]).toMatchObject({
+      estimatedTokens: 4160,
+    });
+    expect(mockRecord.mock.calls[0][2].costUsd).toBeCloseTo(
+      (4160 * 40) / 1e6,
+      10,
+    );
+  });
+
   it("keeps the upstream status within the grace period", async () => {
     const binding = {
       fetch: vi.fn().mockResolvedValue(

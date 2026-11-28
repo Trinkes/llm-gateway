@@ -3,10 +3,10 @@
 // and llama.cpp's `/v1/systemone` (typed decisions). Each reuses the image
 // route's flow (vpc-route.ts): same auth, policy, rate limit and one request
 // row per request, under its own kind (request-kinds.ts).
-import { imageOutputTokens } from "../metrics/image-tokens";
 import { imageCount } from "../metrics/request-kinds";
 import { transcriptionUsage } from "../metrics/transcription-usage";
 import { imagePromptError } from "./image-prompt";
+import { imageTokensFor, promptForQuality } from "./image-quality";
 import { imageSizeError } from "./image-size";
 import {
   invalid,
@@ -107,8 +107,9 @@ const IMAGE_EDITS: VpcRouteSpec = {
     if (repeated) return repeated;
     const rawModel = text(form.get("model"));
     if (!rawModel) return invalid("model is required");
-    const prompt = text(form.get("prompt"));
-    if (!prompt) return invalid("prompt is required");
+    const prompt = form.get("prompt");
+    if (typeof prompt !== "string" || !prompt.trim())
+      return invalid("prompt is required");
     const promptError = imagePromptError(prompt);
     if (promptError) return invalid(promptError);
     const images = [...form.getAll("image"), ...form.getAll("image[]")];
@@ -118,14 +119,16 @@ const IMAGE_EDITS: VpcRouteSpec = {
     const sizeError = imageSizeError(size);
     if (sizeError) return invalid(sizeError);
     const n = formCount(form.get("n"));
+    const quality = form.get("quality");
     return {
       rawModel,
       contentType: null,
-      tokens: imageOutputTokens({ size, quality: form.get("quality"), n }),
+      tokens: (settings) => imageTokensFor(settings, { size, quality, n }),
       units: n,
-      body: (upstreamModel) =>
+      body: (upstreamModel, settings) =>
         copyForm(form, {
           model: upstreamModel,
+          prompt: promptForQuality(settings, quality, prompt),
           ...(form.has("n") ? { n: String(n) } : {}),
         }),
     };

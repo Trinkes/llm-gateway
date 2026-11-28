@@ -1,7 +1,7 @@
 // [fork] W29: sd-cpp reads native settings from this tag in the prompt and
 // applies them after `size` and `n`, so they would get past the size cap and
 // the price.
-const NATIVE_SETTINGS_TAG = "<sd_cpp_extra_args>";
+export const NATIVE_SETTINGS_TAG = "<sd_cpp_extra_args>";
 
 /**
  * Why an image prompt is refused, or undefined when it is fine. The tag is

@@ -2,9 +2,9 @@
 // providers (typically a self-hosted image server behind a vpc binding).
 // [fork] W20: the shared flow (policy, vpc fetcher, rate limit, request row,
 // heartbeat) lives in vpc-route.ts.
-import { imageOutputTokens } from "../metrics/image-tokens";
 import { imageCount } from "../metrics/request-kinds";
 import { imagePromptError } from "./image-prompt";
+import { imageTokensFor, promptForQuality } from "./image-quality";
 import { imageSizeError } from "./image-size";
 import {
   invalid,
@@ -49,7 +49,8 @@ const IMAGE_GENERATIONS: VpcRouteSpec = {
     if (typeof body.prompt !== "string" || !body.prompt.trim()) {
       return invalid("prompt is required");
     }
-    const promptError = imagePromptError(body.prompt);
+    const prompt = body.prompt;
+    const promptError = imagePromptError(prompt);
     if (promptError) return invalid(promptError);
     // [fork] W19, W29: only a size we can price, within the cap, goes upstream.
     const sizeError = imageSizeError(body.size);
@@ -57,12 +58,13 @@ const IMAGE_GENERATIONS: VpcRouteSpec = {
     return {
       rawModel,
       contentType: "application/json",
-      // [fork] W19: the request's size, quality and n as output tokens.
-      tokens: imageOutputTokens(body),
+      // [fork] W19, W30: the request's size, quality and n as output tokens.
+      tokens: (settings) => imageTokensFor(settings, body),
       units: imageCount(body.n),
-      body: (upstreamModel) =>
+      body: (upstreamModel, settings) =>
         JSON.stringify({
           ...body,
+          prompt: promptForQuality(settings, body.quality, prompt),
           // [fork] W19: the upstream renders the image count that was charged.
           ...("n" in body ? { n: imageCount(body.n) } : {}),
           // [fork] W19: a null size was priced as unset, so it is sent as unset.
