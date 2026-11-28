@@ -1,4 +1,4 @@
-# API key archiving (fork W26)
+# API key archiving (fork W27)
 
 Status: approved 2026-11-28.
 

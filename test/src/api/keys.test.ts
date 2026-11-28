@@ -428,7 +428,7 @@ describe("DELETE /api/keys/:id", () => {
   });
 });
 
-// [fork] W26
+// [fork] W27
 const ARCHIVED_ERROR = { error: "API key is archived. Unarchive it first." };
 
 async function newKeyId(app: Hono<AppBindings>): Promise<string> {

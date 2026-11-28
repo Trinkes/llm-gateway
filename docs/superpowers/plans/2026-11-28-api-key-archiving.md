@@ -95,7 +95,7 @@ Expected: the new tests fail (missing endpoints and guards); existing tests pass
 - [ ] **Step 3: Add the migration**
 
 ```sql
--- [fork] W26: when the key was archived (unix seconds); NULL = not archived.
+-- [fork] W27: when the key was archived (unix seconds); NULL = not archived.
 -- An archived key is always revoked, so authentication only checks status.
 ALTER TABLE api_keys ADD COLUMN archived_at INTEGER;
 ```
@@ -262,7 +262,7 @@ Expected: all tests pass.
 
 - [ ] **Step 6: Document the change**
 
-Add a `W26 API key archiving` row after W25 in the `FORK.md` table, covering the three views, `archived_at`, both endpoints, the 409 guards, the playground exception, and applying migration `0011` before deploying.
+Add a `W27 API key archiving` row after W25 in the `FORK.md` table, covering the three views, `archived_at`, both endpoints, the 409 guards, the playground exception, and applying migration `0011` before deploying.
 
 - [ ] **Step 7: Run all checks**
 

@@ -140,7 +140,7 @@ describe("POST /api/playground/key", () => {
     expect(results.map((r) => r.action).sort()).toEqual(["create", "rotate"]);
   });
 
-  // [fork] W26
+  // [fork] W27
   it("unarchives and reactivates the same key", async () => {
     const session = sessionFor("user_archived", "org_archived");
     const first = await issue(session);

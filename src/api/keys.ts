@@ -137,7 +137,7 @@ type KeyRow = {
 const KEY_COLUMNS =
   "id, name, key_prefix, status, scopes, created_at, expires_at, last_used_at, archived_at, created_by";
 
-// [fork] W26: an archived key is never active. Only the playground endpoint
+// [fork] W27: an archived key is never active. Only the playground endpoint
 // reactivates one, and it unarchives in the same update.
 const ARCHIVED_ERROR = "API key is archived. Unarchive it first.";
 
@@ -448,7 +448,7 @@ keysRouter.post("/:id/rotate", async (c) => {
   });
 });
 
-// [fork] W26: POST /api/keys/:id/archive — revoke the key and hide it from the
+// [fork] W27: POST /api/keys/:id/archive — revoke the key and hide it from the
 // default views. Archiving again keeps the first archive time.
 keysRouter.post("/:id/archive", async (c) => {
   const session = c.get("session")!;
@@ -476,7 +476,7 @@ keysRouter.post("/:id/archive", async (c) => {
   return c.json({ key: publicKeyView(row) });
 });
 
-// [fork] W26: POST /api/keys/:id/unarchive — bring an archived key back. Status
+// [fork] W27: POST /api/keys/:id/unarchive — bring an archived key back. Status
 // is left alone: archiving already revoked the key, and the playground may have
 // reactivated its own key since the caller loaded the list.
 keysRouter.post("/:id/unarchive", async (c) => {
