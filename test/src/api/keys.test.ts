@@ -30,7 +30,7 @@ beforeAll(async () => {
     "CREATE TABLE IF NOT EXISTS organizations (id TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL, created_at INTEGER NOT NULL, is_root_tenant INTEGER NOT NULL DEFAULT 0, system_prefix TEXT, custom_prefix TEXT);",
   );
   await env.DB.exec(
-    "CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, key_prefix TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER, expires_at INTEGER, status TEXT NOT NULL DEFAULT 'active', scopes TEXT NOT NULL DEFAULT '{}');",
+    "CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, key_prefix TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER, expires_at INTEGER, archived_at INTEGER, status TEXT NOT NULL DEFAULT 'active', scopes TEXT NOT NULL DEFAULT '{}');",
   );
   await env.DB.exec(
     "CREATE TABLE IF NOT EXISTS audit_logs (id TEXT PRIMARY KEY, organization_id TEXT, user_id TEXT NOT NULL, action TEXT NOT NULL, resource_type TEXT NOT NULL, resource_id TEXT, details TEXT, timestamp INTEGER NOT NULL);",
@@ -426,4 +426,210 @@ describe("DELETE /api/keys/:id", () => {
     });
     expect(res.status).toBe(404);
   });
+});
+
+// [fork] W26
+const ARCHIVED_ERROR = { error: "API key is archived. Unarchive it first." };
+
+async function newKeyId(app: Hono<AppBindings>): Promise<string> {
+  const { status, body } = await createKey(app, { name: "archivable" });
+  expect(status).toBe(201);
+  return body.id;
+}
+
+async function storedState(id: string) {
+  return env.DB.prepare("SELECT status, archived_at FROM api_keys WHERE id = ?")
+    .bind(id)
+    .first<{ status: string; archived_at: number | null }>();
+}
+
+async function storedHash(id: string) {
+  const row = await env.DB.prepare("SELECT key_hash FROM api_keys WHERE id = ?")
+    .bind(id)
+    .first<{ key_hash: string }>();
+  return row!.key_hash;
+}
+
+const post = (app: Hono<AppBindings>, id: string, action: string) =>
+  fetchJson(app, `/api/keys/${id}/${action}`, { method: "POST" });
+
+/** A JSON body that archives the key when the handler reads it, after its first lookup. */
+function archiveOnRead(method: string, id: string, body: unknown): RequestInit {
+  const stream = new ReadableStream(
+    {
+      async pull(controller) {
+        await env.DB.prepare(
+          "UPDATE api_keys SET status = 'revoked', archived_at = 123 WHERE id = ?",
+        )
+          .bind(id)
+          .run();
+        controller.enqueue(new TextEncoder().encode(JSON.stringify(body)));
+        controller.close();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return {
+    ...jsonInit(method, body),
+    body: stream,
+    duplex: "half",
+  } as RequestInit;
+}
+
+describe("API key archiving", () => {
+  it("archives and revokes in one step, keeping the first archive time", async () => {
+    const app = buildApp();
+    const id = await newKeyId(app);
+
+    const first = await post(app, id, "archive");
+    expect(first.status).toBe(200);
+    expect(first.body.key.status).toBe("revoked");
+    expect(first.body.key.archivedAt).toEqual(expect.any(Number));
+
+    await env.DB.prepare("UPDATE api_keys SET archived_at = 123 WHERE id = ?")
+      .bind(id)
+      .run();
+    const second = await post(app, id, "archive");
+    expect(second.status).toBe(200);
+    expect(second.body.key.archivedAt).toBe(123);
+
+    const list = await fetchJson(app, "/api/keys");
+    const listed = list.body.keys.find((k: { id: string }) => k.id === id);
+    expect(listed.archivedAt).toBe(123);
+  });
+
+  it("reports a new key as not archived", async () => {
+    const { body } = await createKey(buildApp(), { name: "fresh" });
+    expect(body.archivedAt).toBeNull();
+  });
+
+  it("unarchives to revoked", async () => {
+    const app = buildApp();
+    const id = await newKeyId(app);
+    await post(app, id, "archive");
+    const { status, body } = await post(app, id, "unarchive");
+    expect(status).toBe(200);
+    expect(body.key.archivedAt).toBeNull();
+    expect(body.key.status).toBe("revoked");
+  });
+
+  it("unarchive leaves an active key active", async () => {
+    const app = buildApp();
+    const id = await newKeyId(app);
+    const { status, body } = await post(app, id, "unarchive");
+    expect(status).toBe(200);
+    expect(body.key.status).toBe("active");
+  });
+
+  it("audits archive and unarchive", async () => {
+    const app = buildApp();
+    const id = await newKeyId(app);
+    await post(app, id, "archive");
+    await post(app, id, "unarchive");
+    const { results } = await env.DB.prepare(
+      "SELECT action FROM audit_logs WHERE resource_type = 'api_key' AND resource_id = ?",
+    )
+      .bind(id)
+      .all<{ action: string }>();
+    expect(results.map((r) => r.action)).toEqual(
+      expect.arrayContaining(["archive", "unarchive"]),
+    );
+  });
+
+  it("refuses to rotate or activate an archived key", async () => {
+    const app = buildApp();
+    const id = await newKeyId(app);
+    await post(app, id, "archive");
+
+    const rotated = await post(app, id, "rotate");
+    expect(rotated.status).toBe(409);
+    expect(rotated.body).toEqual(ARCHIVED_ERROR);
+
+    const activated = await fetchJson(
+      app,
+      `/api/keys/${id}`,
+      jsonInit("PATCH", { status: "active" }),
+    );
+    expect(activated.status).toBe(409);
+    expect(activated.body).toEqual(ARCHIVED_ERROR);
+
+    expect(await storedState(id)).toEqual({
+      status: "revoked",
+      archived_at: expect.any(Number),
+    });
+
+    await env.DB.prepare("UPDATE api_keys SET expires_at = 1 WHERE id = ?")
+      .bind(id)
+      .run();
+    expect((await post(app, id, "rotate")).status).toBe(409);
+  });
+
+  it("allows other edits to an archived key", async () => {
+    const app = buildApp();
+    const id = await newKeyId(app);
+    await post(app, id, "archive");
+    const { status, body } = await fetchJson(
+      app,
+      `/api/keys/${id}`,
+      jsonInit("PATCH", { name: "renamed" }),
+    );
+    expect(status).toBe(200);
+    expect(body.key.name).toBe("renamed");
+    expect(body.key.archivedAt).toEqual(expect.any(Number));
+  });
+
+  it("refuses to rotate when archived mid-request", async () => {
+    const app = buildApp();
+    const id = await newKeyId(app);
+    const hash = await storedHash(id);
+    const { status, body } = await fetchJson(
+      app,
+      `/api/keys/${id}/rotate`,
+      archiveOnRead("POST", id, { expiresAt: null }),
+    );
+    expect(status).toBe(409);
+    expect(body).toEqual(ARCHIVED_ERROR);
+    expect(await storedState(id)).toEqual({
+      status: "revoked",
+      archived_at: 123,
+    });
+    expect(await storedHash(id)).toBe(hash);
+  });
+
+  it("refuses to activate when archived mid-request", async () => {
+    const app = buildApp();
+    const id = await newKeyId(app);
+    const { status, body } = await fetchJson(
+      app,
+      `/api/keys/${id}`,
+      archiveOnRead("PATCH", id, { status: "active" }),
+    );
+    expect(status).toBe(409);
+    expect(body).toEqual(ARCHIVED_ERROR);
+    expect(await storedState(id)).toEqual({
+      status: "revoked",
+      archived_at: 123,
+    });
+  });
+
+  it.each(["archive", "unarchive"])(
+    "%s rejects invalid, unknown and other-tenant keys",
+    async (action) => {
+      const app = buildApp();
+      expect((await post(app, "bad!id", action)).status).toBe(400);
+      expect((await post(app, "key_missing", action)).status).toBe(404);
+
+      const id = await newKeyId(app);
+      // Archived for unarchive, so a tenant leak would change the row.
+      if (action === "unarchive") await post(app, id, "archive");
+      await env.DB.prepare(
+        "UPDATE api_keys SET organization_id = 'org_2' WHERE id = ?",
+      )
+        .bind(id)
+        .run();
+      const before = await storedState(id);
+      expect((await post(app, id, action)).status).toBe(404);
+      expect(await storedState(id)).toEqual(before);
+    },
+  );
 });

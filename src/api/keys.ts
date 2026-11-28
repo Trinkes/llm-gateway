@@ -99,6 +99,7 @@ function publicKeyView(
     created_at: number;
     expires_at: number | null;
     last_used_at: number | null;
+    archived_at: number | null;
     created_by: string;
   },
   endpoint?: string,
@@ -112,6 +113,7 @@ function publicKeyView(
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     lastUsedAt: row.last_used_at,
+    archivedAt: row.archived_at,
     createdBy: row.created_by,
     ...(endpoint ? { endpoint } : {}),
   };
@@ -128,14 +130,22 @@ type KeyRow = {
   created_at: number;
   expires_at: number | null;
   last_used_at: number | null;
+  archived_at: number | null;
   created_by: string;
 };
+
+const KEY_COLUMNS =
+  "id, name, key_prefix, status, scopes, created_at, expires_at, last_used_at, archived_at, created_by";
+
+// [fork] W26: an archived key is never active. Only the playground endpoint
+// reactivates one, and it unarchives in the same update.
+const ARCHIVED_ERROR = "API key is archived. Unarchive it first.";
 
 // GET /api/keys — list tenant keys (full key stored/hidden server-side).
 keysRouter.get("/", async (c) => {
   const orgId = c.get("session")!.organizationId!;
   const { results } = await c.env.DB.prepare(
-    `SELECT id, name, key_prefix, status, scopes, created_at, expires_at, last_used_at, created_by
+    `SELECT ${KEY_COLUMNS}
      FROM api_keys WHERE organization_id = ? ORDER BY created_at DESC`,
   )
     .bind(orgId)
@@ -244,6 +254,7 @@ keysRouter.post("/", async (c) => {
       status: "active",
       scopes,
       expiresAt,
+      archivedAt: null,
       createdAt: now,
       endpoint,
     },
@@ -321,11 +332,18 @@ keysRouter.patch("/:id", async (c) => {
   }
 
   params.push(id, orgId);
-  await c.env.DB.prepare(
-    `UPDATE api_keys SET ${sets.join(", ")} WHERE id = ? AND organization_id = ?`,
+  // Checked in the update itself, so an archive that lands mid-request wins.
+  const activating = body.status === "active";
+  const updated = await c.env.DB.prepare(
+    `UPDATE api_keys SET ${sets.join(", ")} WHERE id = ? AND organization_id = ?${
+      activating ? " AND archived_at IS NULL" : ""
+    }`,
   )
     .bind(...params)
     .run();
+  if (activating && updated.meta.changes === 0) {
+    return c.json({ error: ARCHIVED_ERROR }, 409);
+  }
 
   if (scopeUpdate) {
     await reconcileKeyDisable(c.env, orgId, id, scopeUpdate.spendCapUsd);
@@ -341,7 +359,7 @@ keysRouter.patch("/:id", async (c) => {
   });
 
   const row = await c.env.DB.prepare(
-    `SELECT id, name, key_prefix, status, scopes, created_at, expires_at, last_used_at, created_by
+    `SELECT ${KEY_COLUMNS}
      FROM api_keys WHERE id = ? AND organization_id = ?`,
   )
     .bind(id, orgId)
@@ -357,11 +375,18 @@ keysRouter.post("/:id/rotate", async (c) => {
   if (!ID_RE.test(id)) return c.json({ error: "Invalid key id" }, 400);
 
   const existing = await c.env.DB.prepare(
-    "SELECT id, expires_at FROM api_keys WHERE id = ? AND organization_id = ?",
+    "SELECT id, expires_at, archived_at FROM api_keys WHERE id = ? AND organization_id = ?",
   )
     .bind(id, orgId)
-    .first<{ id: string; expires_at: number | null }>();
+    .first<{
+      id: string;
+      expires_at: number | null;
+      archived_at: number | null;
+    }>();
   if (!existing) return c.json({ error: "API key not found" }, 404);
+  if (existing.archived_at !== null) {
+    return c.json({ error: ARCHIVED_ERROR }, 409);
+  }
 
   // Optional body: { expiresAt?: number | null }. Absent keeps the current expiry.
   const body = ((await c.req.json().catch(() => null)) ?? {}) as {
@@ -385,12 +410,15 @@ keysRouter.post("/:id/rotate", async (c) => {
   const plaintext = generateApiKey();
   const keyHash = await sha256Hex(plaintext);
 
-  await c.env.DB.prepare(
+  const rotated = await c.env.DB.prepare(
     `UPDATE api_keys SET key_hash = ?, key_prefix = ?, status = 'active', expires_at = ?
-     WHERE id = ? AND organization_id = ?`,
+     WHERE id = ? AND organization_id = ? AND archived_at IS NULL`,
   )
     .bind(keyHash, plaintext.slice(0, 8), expiresAt, id, orgId)
     .run();
+  if (rotated.meta.changes === 0) {
+    return c.json({ error: ARCHIVED_ERROR }, 409);
+  }
 
   await auditLog(c.env, {
     organizationId: orgId,
@@ -418,6 +446,63 @@ keysRouter.post("/:id/rotate", async (c) => {
     endpoint,
     message: "Previous key secret is revoked; update clients promptly.",
   });
+});
+
+// [fork] W26: POST /api/keys/:id/archive — revoke the key and hide it from the
+// default views. Archiving again keeps the first archive time.
+keysRouter.post("/:id/archive", async (c) => {
+  const session = c.get("session")!;
+  const orgId = session.organizationId!;
+  const id = c.req.param("id");
+  if (!ID_RE.test(id)) return c.json({ error: "Invalid key id" }, 400);
+
+  const row = await c.env.DB.prepare(
+    `UPDATE api_keys SET status = 'revoked', archived_at = COALESCE(archived_at, ?)
+     WHERE id = ? AND organization_id = ?
+     RETURNING ${KEY_COLUMNS}`,
+  )
+    .bind(nowSeconds(), id, orgId)
+    .first<KeyRow>();
+  if (!row) return c.json({ error: "API key not found" }, 404);
+
+  await auditLog(c.env, {
+    organizationId: orgId,
+    userId: session.userId,
+    action: "archive",
+    resourceType: "api_key",
+    resourceId: id,
+  });
+
+  return c.json({ key: publicKeyView(row) });
+});
+
+// [fork] W26: POST /api/keys/:id/unarchive — bring an archived key back. Status
+// is left alone: archiving already revoked the key, and the playground may have
+// reactivated its own key since the caller loaded the list.
+keysRouter.post("/:id/unarchive", async (c) => {
+  const session = c.get("session")!;
+  const orgId = session.organizationId!;
+  const id = c.req.param("id");
+  if (!ID_RE.test(id)) return c.json({ error: "Invalid key id" }, 400);
+
+  const row = await c.env.DB.prepare(
+    `UPDATE api_keys SET archived_at = NULL
+     WHERE id = ? AND organization_id = ?
+     RETURNING ${KEY_COLUMNS}`,
+  )
+    .bind(id, orgId)
+    .first<KeyRow>();
+  if (!row) return c.json({ error: "API key not found" }, 404);
+
+  await auditLog(c.env, {
+    organizationId: orgId,
+    userId: session.userId,
+    action: "unarchive",
+    resourceType: "api_key",
+    resourceId: id,
+  });
+
+  return c.json({ key: publicKeyView(row) });
 });
 
 // DELETE /api/keys/:id — revoke the key (soft delete; keeps metrics/audit intact).
