@@ -175,7 +175,7 @@ export function LivePage() {
             range for stored history.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {inf?.version && <Badge tone="gray">v{inf.version}</Badge>}
           <Badge tone={live.isError ? "red" : "green"}>
             {live.isError

@@ -30,6 +30,14 @@ body {
     sans-serif;
 }
 
+/* [fork] W28: Recharts places a hidden tooltip from its last measured size, so
+   it can reach past the chart and make a narrow page scroll sideways. */
+@media (width < 64rem) {
+  .recharts-wrapper {
+    overflow-x: clip;
+  }
+}
+
 /* Match the content-auth form theme to the dashboard's indigo brand */
 .ca-container {
   --ca-btn-primary-bg: #4f46e5;

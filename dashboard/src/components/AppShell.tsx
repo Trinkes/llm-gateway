@@ -1,4 +1,5 @@
 import { apiGet, MemberView } from "../lib/api";
+import { MobileNav } from "./MobileNav";
 import { authClient } from "@contentgrowth/content-auth";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -103,69 +104,81 @@ export function AppShell() {
     navigate("/signin", { replace: true });
   };
 
-  return (
-    <div className="flex h-full min-h-screen">
-      <aside className="flex w-56 shrink-0 flex-col border-r border-gray-200 bg-white">
-        <div className="flex items-center gap-2 border-b border-gray-100 px-4 py-4">
-          <img src="/favicon.svg" alt="" className="h-8 w-8 rounded-md" />
+  // [fork] W28: shared by the sidebar and the narrow-screen menu.
+  const brand = (
+    <>
+      <img src="/favicon.svg" alt="" className="h-8 w-8 rounded-md" />
+      <div className="min-w-0">
+        <p className="truncate text-sm font-semibold text-gray-900">
+          {orgs.data?.find(
+            (o) =>
+              o.id ===
+              (session.data?.session as { activeOrganizationId?: string })
+                ?.activeOrganizationId,
+          )?.name ?? "Open LLM Proxy"}
+        </p>
+        <p className="text-xs text-gray-400">Console</p>
+      </div>
+    </>
+  );
+  const menu = (
+    <>
+      <nav className="flex-1 space-y-0.5 overflow-y-auto p-2">
+        {NAV.filter((item) => !item.adminOnly || isAdmin).map(
+          ({ to, label, icon: Icon }) => (
+            <NavLink
+              key={to}
+              to={to}
+              className={({ isActive }) =>
+                `flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition ${
+                  isActive
+                    ? "bg-indigo-50 text-indigo-700"
+                    : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
+                }`
+              }
+            >
+              <Icon size={16} />
+              {label}
+            </NavLink>
+          ),
+        )}
+      </nav>
+
+      <div className="border-t border-gray-100 p-3">
+        <div className="mb-2 flex items-center gap-2 rounded-md px-2 py-1.5">
+          <div className="flex h-7 w-7 items-center justify-center rounded-full bg-gray-200 text-xs font-semibold text-gray-600">
+            {(user.name || user.email || "?")[0]?.toUpperCase()}
+          </div>
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-gray-900">
-              {orgs.data?.find(
-                (o) =>
-                  o.id ===
-                  (session.data?.session as { activeOrganizationId?: string })
-                    ?.activeOrganizationId,
-              )?.name ?? "Open LLM Proxy"}
+            <p className="truncate text-xs font-medium text-gray-800">
+              {user.name}
             </p>
-            <p className="text-xs text-gray-400">Console</p>
+            <p className="truncate text-[11px] text-gray-400">{user.email}</p>
           </div>
         </div>
+        <button
+          onClick={handleSignOut}
+          disabled={signingOut}
+          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-800"
+        >
+          <LogOut size={14} />
+          {signingOut ? "Signing out…" : "Sign out"}
+        </button>
+      </div>
+    </>
+  );
 
-        <nav className="flex-1 space-y-0.5 overflow-y-auto p-2">
-          {NAV.filter((item) => !item.adminOnly || isAdmin).map(
-            ({ to, label, icon: Icon }) => (
-              <NavLink
-                key={to}
-                to={to}
-                className={({ isActive }) =>
-                  `flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition ${
-                    isActive
-                      ? "bg-indigo-50 text-indigo-700"
-                      : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
-                  }`
-                }
-              >
-                <Icon size={16} />
-                {label}
-              </NavLink>
-            ),
-          )}
-        </nav>
-
-        <div className="border-t border-gray-100 p-3">
-          <div className="mb-2 flex items-center gap-2 rounded-md px-2 py-1.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-gray-200 text-xs font-semibold text-gray-600">
-              {(user.name || user.email || "?")[0]?.toUpperCase()}
-            </div>
-            <div className="min-w-0">
-              <p className="truncate text-xs font-medium text-gray-800">
-                {user.name}
-              </p>
-              <p className="truncate text-[11px] text-gray-400">{user.email}</p>
-            </div>
-          </div>
-          <button
-            onClick={handleSignOut}
-            disabled={signingOut}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-800"
-          >
-            <LogOut size={14} />
-            {signingOut ? "Signing out…" : "Sign out"}
-          </button>
+  return (
+    <div className="flex h-full min-h-screen flex-col lg:flex-row">
+      <MobileNav brand={brand}>{menu}</MobileNav>
+      <aside className="hidden w-56 shrink-0 flex-col border-r border-gray-200 bg-white lg:flex">
+        <div className="flex items-center gap-2 border-b border-gray-100 px-4 py-4">
+          {brand}
         </div>
+        {menu}
       </aside>
 
-      <main className="flex-1 overflow-y-auto bg-gray-50 p-6">
+      <main className="flex-1 overflow-y-auto bg-gray-50 p-4 sm:p-6">
         <Outlet />
       </main>
     </div>
