@@ -23,16 +23,16 @@ import {
   fetchProviderModels,
   testProviderConnection,
 } from "../llm/provider-test";
-import { resolveFetcher, type UpstreamFetcher } from "../llm/transport";
+import {
+  resolveFetcher,
+  VPC_BINDING_RE,
+  type UpstreamFetcher,
+} from "../llm/transport";
 import { Hono } from "hono";
 
 const MAX_KEYS_PER_PROVIDER = 20;
 
 const BASE_URL_RE = /^https?:\/\/.+/;
-
-// [fork] W1: Worker binding names (e.g. HALOGEN). Allowlisting happens at
-// request time against VPC_BINDINGS; this only checks the shape.
-const VPC_BINDING_RE = /^[A-Z][A-Z0-9_]*$/;
 
 /**
  * Generate a default display name for a provider based on its catalog name

@@ -141,24 +141,51 @@ export class TenantService {
   ): Promise<TenantSettings> {
     const current = await this.getSettings(organizationId);
     const next: TenantSettings = { ...current, ...patch };
-    const tx = this.db.batch(
-      Object.entries(next).map(([key, value]) =>
-        this.db
-          .prepare(
-            `INSERT INTO tenant_settings (organization_id, key, value, updated_at)
-             VALUES (?, ?, ?, ?)
-             ON CONFLICT(organization_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-          )
-          .bind(
-            organizationId,
-            key,
-            JSON.stringify(value ?? null),
-            nowSeconds(),
-          ),
-      ),
-    );
-    await tx;
+    // [fork] W31: write only the patched keys, so a concurrent save of another
+    // key (a spend block, a queue) is not undone by this one's earlier read.
+    const entries = Object.entries(patch);
+    if (entries.length > 0) {
+      await this.db.batch(
+        entries.map(([key, value]) =>
+          this.upsertStatement(organizationId, key, value),
+        ),
+      );
+    }
     return next;
+  }
+
+  private upsertStatement(
+    organizationId: string,
+    key: string,
+    value: unknown,
+  ): D1PreparedStatement {
+    return this.db
+      .prepare(
+        `INSERT INTO tenant_settings (organization_id, key, value, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(organization_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .bind(organizationId, key, JSON.stringify(value ?? null), nowSeconds());
+  }
+
+  /** Upsert one row. */
+  async putSetting(
+    organizationId: string,
+    key: string,
+    value: unknown,
+  ): Promise<void> {
+    await this.upsertStatement(organizationId, key, value).run();
+  }
+
+  /** Delete one row; true when it existed. */
+  async deleteSetting(organizationId: string, key: string): Promise<boolean> {
+    const result = await this.db
+      .prepare(
+        "DELETE FROM tenant_settings WHERE organization_id = ? AND key = ?",
+      )
+      .bind(organizationId, key)
+      .run();
+    return (result.meta.changes ?? 0) > 0;
   }
 
   async setDefaultModel(organizationId: string, model: string): Promise<void> {
