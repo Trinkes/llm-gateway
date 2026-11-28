@@ -850,6 +850,30 @@ describe("imageEditsV2", () => {
     expect(res.status).toBe(400);
   });
 
+  // [fork] W29
+  it("refuses an oversized edit before it reaches the upstream", async () => {
+    const fetcher = binding(
+      new Response('{"data":[{"b64_json":"AAAA"}]}', {
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    const res = await imageEditsV2({
+      request: formRequest("/v1/images/edits", {
+        model: "local-box/klein",
+        prompt: "x",
+        image: png(),
+        size: "2048x2048",
+      }),
+      env: envWith(fetcher),
+      apiKeyAuth: auth,
+      ctx,
+    });
+
+    expect(res.status).toBe(400);
+    expect(fetcher.fetch).not.toHaveBeenCalled();
+  });
+
   it.each(["size", "quality", "n", "model", "prompt"])(
     "refuses a repeated %s field so the upstream gets what was priced",
     async (field) => {

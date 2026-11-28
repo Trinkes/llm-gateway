@@ -48,7 +48,8 @@ function sizePixels(size: unknown): number {
   return parsedPixels(size) ?? BASE_PIXELS;
 }
 
-function parsedPixels(size: unknown): number | null {
+/** Pixel area of a `WIDTHxHEIGHT` size; null for anything else. */
+export function parsedPixels(size: unknown): number | null {
   const match = typeof size === "string" ? SIZE_PATTERN.exec(size) : null;
   if (!match) return null;
   const pixels = Number(match[1]) * Number(match[2]);

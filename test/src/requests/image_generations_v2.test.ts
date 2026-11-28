@@ -302,6 +302,22 @@ describe("imageGenerationsV2", () => {
     },
   );
 
+  // [fork] W29
+  it("refuses an oversized image before it reaches the upstream", async () => {
+    const binding = { fetch: vi.fn().mockResolvedValue(imageResponse()) };
+
+    const res = await generate(boxEnv(binding), {
+      body: {
+        model: "local-box/z-image-turbo",
+        prompt: "a cat",
+        size: "2048x2048",
+      },
+    });
+
+    expect(res.status).toBe(400);
+    expect(binding.fetch).not.toHaveBeenCalled();
+  });
+
   it("accepts size auto", async () => {
     const binding = { fetch: vi.fn().mockResolvedValue(imageResponse()) };
 

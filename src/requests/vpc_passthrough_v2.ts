@@ -3,9 +3,10 @@
 // and llama.cpp's `/v1/systemone` (typed decisions). Each reuses the image
 // route's flow (vpc-route.ts): same auth, policy, rate limit and one request
 // row per request, under its own kind (request-kinds.ts).
-import { imageOutputTokens, isPriceableSize } from "../metrics/image-tokens";
+import { imageOutputTokens } from "../metrics/image-tokens";
 import { imageCount } from "../metrics/request-kinds";
 import { transcriptionUsage } from "../metrics/transcription-usage";
+import { imageSizeError } from "./image-size";
 import {
   invalid,
   serveVpcRoute,
@@ -109,10 +110,9 @@ const IMAGE_EDITS: VpcRouteSpec = {
     const images = [...form.getAll("image"), ...form.getAll("image[]")];
     if (!images.some(isFile)) return invalid("image is required");
     const size = form.get("size") ?? undefined;
-    // [fork] W19: only a size we can price reaches the upstream.
-    if (!isPriceableSize(size)) {
-      return invalid("size must be WIDTHxHEIGHT or auto");
-    }
+    // [fork] W19, W29: only a size we can price, within the cap, goes upstream.
+    const sizeError = imageSizeError(size);
+    if (sizeError) return invalid(sizeError);
     const n = formCount(form.get("n"));
     return {
       rawModel,

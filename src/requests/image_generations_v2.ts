@@ -2,8 +2,9 @@
 // providers (typically a self-hosted image server behind a vpc binding).
 // [fork] W20: the shared flow (policy, vpc fetcher, rate limit, request row,
 // heartbeat) lives in vpc-route.ts.
-import { imageOutputTokens, isPriceableSize } from "../metrics/image-tokens";
+import { imageOutputTokens } from "../metrics/image-tokens";
 import { imageCount } from "../metrics/request-kinds";
+import { imageSizeError } from "./image-size";
 import {
   invalid,
   serveVpcRoute,
@@ -47,10 +48,9 @@ const IMAGE_GENERATIONS: VpcRouteSpec = {
     if (typeof body.prompt !== "string" || !body.prompt.trim()) {
       return invalid("prompt is required");
     }
-    // [fork] W19: only a size we can price reaches the upstream.
-    if (!isPriceableSize(body.size)) {
-      return invalid("size must be WIDTHxHEIGHT or auto");
-    }
+    // [fork] W19, W29: only a size we can price, within the cap, goes upstream.
+    const sizeError = imageSizeError(body.size);
+    if (sizeError) return invalid(sizeError);
     return {
       rawModel,
       contentType: "application/json",
