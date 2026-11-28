@@ -27,6 +27,8 @@ function inf(over: Partial<InferenceSnapshot> = {}): InferenceSnapshot {
     cacheTokensSavedTotal: 0,
     draftTokensTotal: 100,
     draftAcceptedTotal: 50,
+    gpuEvictedSecondsTotal: 100,
+    cacheEvictedTotal: 20,
     ...over,
   };
 }
@@ -79,6 +81,45 @@ describe("toInferenceRow", () => {
       kv_usage_ratio: 0.4,
       kv_reserved_tokens: 300,
     });
+  });
+
+  it("evictions are amounts since the previous sample, not rates", () => {
+    const next = inf({
+      sampledAt: 10_000,
+      gpuEvictedSecondsTotal: 234.5,
+      cacheEvictedTotal: 23,
+    });
+    // A long eviction is counted when it ends, so it can exceed the interval.
+    expect(toInferenceRow("HALOGEN", 10, inf(), next)).toMatchObject({
+      gpu_evicted_s: 134.5,
+      cache_evicted: 3,
+    });
+    expect(
+      toInferenceRow("HALOGEN", 10, inf(), inf({ sampledAt: 10_000 })),
+    ).toMatchObject({ gpu_evicted_s: 0, cache_evicted: 0 });
+  });
+
+  it("evictions are null after a reset, a long gap or without a counter", () => {
+    const none = { gpu_evicted_s: null, cache_evicted: null };
+    const later = { gpuEvictedSecondsTotal: 200, cacheEvictedTotal: 30 };
+    const row = (
+      prev: InferenceSnapshot | null,
+      over: Partial<InferenceSnapshot>,
+    ) => toInferenceRow("HALOGEN", 10, prev, inf(over));
+    expect(
+      row(inf(), {
+        sampledAt: 10_000,
+        gpuEvictedSecondsTotal: 1,
+        cacheEvictedTotal: 1,
+      }),
+    ).toMatchObject(none);
+    expect(row(inf(), { sampledAt: 26_000, ...later })).toMatchObject(none);
+    expect(row(null, { sampledAt: 10_000, ...later })).toMatchObject(none);
+    // Previous snapshot stored by a Worker from before these counters.
+    const old = inf();
+    delete (old as Partial<InferenceSnapshot>).gpuEvictedSecondsTotal;
+    delete (old as Partial<InferenceSnapshot>).cacheEvictedTotal;
+    expect(row(old, { sampledAt: 10_000, ...later })).toMatchObject(none);
   });
 
   it("counter reset gives null rate", () => {

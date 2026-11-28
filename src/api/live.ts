@@ -34,13 +34,20 @@ liveRouter.get("/history", async (c) => {
   return c.json(await queryHistory(c.env, orgId, from, to));
 });
 
-// GET /api/live/at?request=<id> — box state when that request started.
+// GET /api/live/at?request=<id> — box state when that request started, and
+// the GPU evictions while it ran.
 liveRouter.get("/at", async (c) => {
   const orgId = c.get("session")!.organizationId!;
   const request = await getRequest(c.env, orgId, c.req.query("request") ?? "");
   if (!request) return c.json({ error: "request not found" }, 404);
   const start = request.timestamp - request.latency_ms / 1000;
   return c.json({
-    sample: await sampleAt(c.env, orgId, request.provider, start),
+    sample: await sampleAt(
+      c.env,
+      orgId,
+      request.provider,
+      start,
+      request.timestamp,
+    ),
   });
 });

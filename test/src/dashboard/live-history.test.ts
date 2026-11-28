@@ -21,6 +21,8 @@ const inf = (o: Partial<InferenceAvg> = {}): InferenceAvg => ({
   cache_hit_ratio: null,
   cache_saved_tps: null,
   draft_accept_ratio: null,
+  gpu_evicted_s: null,
+  cache_evicted: null,
   ...o,
 });
 const host = (o: Partial<HostAvg> = {}): HostAvg => ({

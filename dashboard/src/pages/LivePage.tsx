@@ -5,6 +5,7 @@
 // read the stored history (GET /api/live/history) through LiveHistoryView.
 import { LiveBackendsCard } from "../components/LiveBackendsCard";
 import { LiveBusyCard } from "../components/LiveBusyCard";
+import { LiveEvictionsCard } from "../components/LiveEvictionsCard";
 import { LiveHistoryView } from "../components/LiveHistoryView";
 import { LiveInFlightCard } from "../components/LiveInFlightCard";
 import { LiveLastRequest } from "../components/LiveLastRequest";
@@ -21,6 +22,7 @@ import {
   throughputPoints,
   throughputStats,
 } from "../lib/liveChart";
+import { evictionTotals } from "../lib/liveEvictions";
 import { LIVE_RANGES, historyPoints } from "../lib/liveHistory";
 import { busyBands } from "../lib/liveInFlight";
 import {
@@ -219,6 +221,13 @@ export function LivePage() {
           }
         />
       </div>
+
+      <LiveEvictionsCard
+        history={seed.data ?? null}
+        domain={domain}
+        note="stored samples, up to ~2 min behind"
+        totals={evictionTotals(inf)}
+      />
 
       <LiveTrendCards
         data={livePoints}

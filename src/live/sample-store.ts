@@ -29,6 +29,8 @@ export const INFERENCE_MAX = [
   "longest_wait_s",
   "kv_usage_ratio",
 ];
+/** [fork] W32: amounts per interval. Longer buckets add them up. */
+export const INFERENCE_SUM = ["gpu_evicted_s", "cache_evicted"];
 const HOST_AVG = [
   "cpu_busy_pct",
   "mem_used_bytes",
@@ -171,7 +173,7 @@ function rollupStatements(
       ["slots", "version"],
       INFERENCE_AVG,
       INFERENCE_MAX,
-      [],
+      INFERENCE_SUM.map((c): [string, string] => [c, `SUM(${c})`]),
       from,
       to,
     ),

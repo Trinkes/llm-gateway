@@ -32,6 +32,8 @@ describe("toInference", () => {
     expect(s.kvUsageRatio).toBeGreaterThanOrEqual(0);
     expect(s.cacheHitsTotal).not.toBeNull();
     expect(s.draftAcceptedTotal).not.toBeNull();
+    expect(s.gpuEvictedSecondsTotal).toBe(0);
+    expect(s.cacheEvictedTotal).toBe(227);
   });
 
   it("keeps working with only one source", () => {

@@ -37,6 +37,8 @@ const INFERENCE: InferenceSnapshot = {
   cacheTokensSavedTotal: 77_600_000,
   draftTokensTotal: 985_200,
   draftAcceptedTotal: 778_000,
+  gpuEvictedSecondsTotal: 4337.6,
+  cacheEvictedTotal: 4318,
 };
 
 const HOST: HostSnapshot = {

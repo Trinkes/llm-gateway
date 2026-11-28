@@ -25,6 +25,10 @@ export interface InferenceSampleRow {
   cache_hit_ratio: number | null;
   cache_saved_tps: number | null;
   draft_accept_ratio: number | null;
+  /** [fork] W32: GPU eviction seconds counted since the previous sample. */
+  gpu_evicted_s: number | null;
+  /** [fork] W32: prompt-cache entries dropped since the previous sample. */
+  cache_evicted: number | null;
 }
 
 export interface HostSampleRow {
@@ -61,6 +65,8 @@ export const INFERENCE_COLUMNS: (keyof InferenceSampleRow)[] = [
   "cache_hit_ratio",
   "cache_saved_tps",
   "draft_accept_ratio",
+  "gpu_evicted_s",
+  "cache_evicted",
 ];
 
 /** Insert column order for `host_samples` (after `resolution_s`). */
@@ -142,6 +148,8 @@ export function toInferenceRow(
       cache_hit_ratio: null,
       cache_saved_tps: null,
       draft_accept_ratio: null,
+      gpu_evicted_s: null,
+      cache_evicted: null,
     };
   }
   const seconds = interval(prev, next);
@@ -165,6 +173,12 @@ export function toInferenceRow(
     cache_hit_ratio: rated ? ratio(hits, sum(hits, misses)) : null,
     cache_saved_tps: rated && saved !== null ? saved / seconds : null,
     draft_accept_ratio: rated ? ratio(accepted, drafted) : null,
+    gpu_evicted_s: rated
+      ? delta(prev?.gpuEvictedSecondsTotal, next.gpuEvictedSecondsTotal)
+      : null,
+    cache_evicted: rated
+      ? delta(prev?.cacheEvictedTotal, next.cacheEvictedTotal)
+      : null,
   };
 }
 

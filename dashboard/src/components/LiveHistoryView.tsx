@@ -8,6 +8,7 @@ import { rangeBoxStats } from "../lib/liveStats";
 import { throughputLiveStats } from "../lib/throughputStats";
 import { LiveBackendsCard } from "./LiveBackendsCard";
 import { LiveBusyCard } from "./LiveBusyCard";
+import { LiveEvictionsCard } from "./LiveEvictionsCard";
 import { LiveThroughputCard } from "./LiveThroughputCard";
 import { LiveTrendCards } from "./LiveTrendCards";
 import { EmptyState, Spinner } from "./ui";
@@ -86,6 +87,8 @@ export function LiveHistoryView({
           empty={empty}
         />
       </div>
+
+      <LiveEvictionsCard history={history} domain={domain} />
 
       <LiveTrendCards
         data={data}

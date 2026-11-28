@@ -7,6 +7,7 @@ import {
   fmtUsdPrecise,
   rowDecodeTps,
 } from "../lib/format";
+import { fmtGpuEvicted } from "../lib/liveEvictions";
 import { smallestLivePreset } from "../lib/liveRangeFor";
 import { NO_API_KEY } from "../lib/requestExplorer";
 import { formatUsage } from "../lib/requestKinds";
@@ -85,6 +86,11 @@ function BoxAtThatTime({ s, tsSeconds }: { s: SampleAt; tsSeconds: number }) {
         </Field>
         <Field label="GPU busy">
           {dash(host?.gpu_busy_pct, (n) => `${whole(n)}%`)}
+        </Field>
+        <Field label="GPU evicted during request">
+          <span title="Whole box, from 10 s samples: can include up to 10 s before and after the request">
+            {fmtGpuEvicted(s.gpuEvicted)}
+          </span>
         </Field>
         <Field label="CPU temp">{dash(host?.cpu_temp_c, deg)}</Field>
         <Field label="GPU temp">{dash(host?.gpu_temp_c, deg)}</Field>
