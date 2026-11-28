@@ -94,6 +94,10 @@
         "class_name": "RateLimiter"
       },
       {
+        "name": "REQUEST_SCHEDULER",
+        "class_name": "RequestScheduler"
+      },
+      {
         "name": "RESPONSE_CACHE",
         "class_name": "ResponseCache"
       },
@@ -117,6 +121,10 @@
     {
       "tag": "v2.1",
       "new_sqlite_classes": ["BoxSampler"]
+    },
+    {
+      "tag": "v2.2",
+      "new_sqlite_classes": ["RequestScheduler"]
     }
   ],
   "d1_databases": [
@@ -196,6 +204,10 @@
             "class_name": "RateLimiter"
           },
           {
+            "name": "REQUEST_SCHEDULER",
+            "class_name": "RequestScheduler"
+          },
+          {
             "name": "RESPONSE_CACHE",
             "class_name": "ResponseCache"
           },
@@ -219,6 +231,10 @@
         {
           "tag": "v2.1",
           "new_sqlite_classes": ["BoxSampler"]
+        },
+        {
+          "tag": "v2.2",
+          "new_sqlite_classes": ["RequestScheduler"]
         }
       ],
       "d1_databases": [

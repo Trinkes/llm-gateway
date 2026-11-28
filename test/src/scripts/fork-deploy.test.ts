@@ -4,6 +4,7 @@ import {
   forkOptionsFromEnv,
   zeroPriceSql,
 } from "../../../scripts/fork-deploy.mjs";
+import wranglerConfig from "../../../wrangler.jsonc?raw";
 import { describe, expect, it } from "vitest";
 
 const SERVICE_ID = "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
@@ -286,5 +287,48 @@ describe("applyForkOptions vpc health paths", () => {
       { VPC_HEALTH_PATHS: "IMAGEGEN=/b" },
     );
     expect(out.vpcHealthPaths).toEqual(["IMAGEGEN=/a"]);
+  });
+});
+
+// [fork] W31: production declares its own Durable Objects; a missing one is
+// dropped from the deploy without an error.
+describe("Durable Objects in wrangler.jsonc", () => {
+  function config() {
+    // Strings are matched first, so a URL's "//" is kept.
+    const json = wranglerConfig.replace(
+      /("(?:[^"\\]|\\.)*")|\/\/.*$/gm,
+      (_, text?: string) => text ?? "",
+    );
+    return JSON.parse(json);
+  }
+
+  it("has the same bindings and migrations in both sections", () => {
+    const { durable_objects, migrations, env } = config();
+    expect(env.production.durable_objects).toEqual(durable_objects);
+    expect(env.production.migrations).toEqual(migrations);
+    expect(durable_objects.bindings).toContainEqual({
+      name: "REQUEST_SCHEDULER",
+      class_name: "RequestScheduler",
+    });
+    expect(migrations.at(-1)).toEqual({
+      tag: "v2.2",
+      new_sqlite_classes: ["RequestScheduler"],
+    });
+  });
+
+  it("keeps them in the generated deploy config", () => {
+    const source = config();
+    // What deploy-production.mjs does before it writes the config.
+    const cfg = config();
+    applyForkOptions(cfg.env.production, {
+      vpcServiceIds: [`BACKEND=${SERVICE_ID}`, `HOST_STATS=${SERVICE_ID}`],
+      vpcAllow: ["BACKEND=org_1"],
+      customDomain: "api.example.com",
+      hostMetrics: ["HOST_STATS=org_1"],
+      vpcHealthPaths: ["BACKEND=/v1/models"],
+    });
+    const generated = JSON.parse(JSON.stringify(cfg)).env.production;
+    expect(generated.durable_objects).toEqual(source.durable_objects);
+    expect(generated.migrations).toEqual(source.migrations);
   });
 });
