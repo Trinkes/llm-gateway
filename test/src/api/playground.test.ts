@@ -56,13 +56,14 @@ type Row = {
   key_prefix: string;
   created_by: string;
   expires_at: number;
+  archived_at: number | null;
   status: string;
   scopes: string;
 };
 
 async function playgroundRows(orgId = "org_pg"): Promise<Row[]> {
   const { results } = await env.DB.prepare(
-    "SELECT id, name, key_hash, key_prefix, created_by, expires_at, status, scopes FROM api_keys WHERE organization_id = ? AND name = ?",
+    "SELECT id, name, key_hash, key_prefix, created_by, expires_at, archived_at, status, scopes FROM api_keys WHERE organization_id = ? AND name = ?",
   )
     .bind(orgId, PLAYGROUND_KEY_NAME)
     .all<Row>();
@@ -74,7 +75,7 @@ beforeAll(async () => {
     "CREATE TABLE IF NOT EXISTS organizations (id TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL, created_at INTEGER NOT NULL, is_root_tenant INTEGER NOT NULL DEFAULT 0, system_prefix TEXT, custom_prefix TEXT);",
   );
   await env.DB.exec(
-    "CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, key_prefix TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER, expires_at INTEGER, status TEXT NOT NULL DEFAULT 'active', scopes TEXT NOT NULL DEFAULT '{}');",
+    "CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, key_prefix TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER, expires_at INTEGER, archived_at INTEGER, status TEXT NOT NULL DEFAULT 'active', scopes TEXT NOT NULL DEFAULT '{}');",
   );
   await env.DB.exec(
     "CREATE TABLE IF NOT EXISTS audit_logs (id TEXT PRIMARY KEY, organization_id TEXT, user_id TEXT NOT NULL, action TEXT NOT NULL, resource_type TEXT NOT NULL, resource_id TEXT, details TEXT, timestamp INTEGER NOT NULL);",
@@ -137,6 +138,25 @@ describe("POST /api/playground/key", () => {
       .bind(first.body.id)
       .all<{ action: string }>();
     expect(results.map((r) => r.action).sort()).toEqual(["create", "rotate"]);
+  });
+
+  // [fork] W26
+  it("unarchives and reactivates the same key", async () => {
+    const session = sessionFor("user_archived", "org_archived");
+    const first = await issue(session);
+    const archived = await buildApp(session).request(
+      `/api/keys/${first.body.id}/archive`,
+      { method: "POST" },
+      env as never,
+    );
+    expect(archived.status).toBe(200);
+
+    const second = await issue(session);
+    expect(second.status).toBe(200);
+    expect(second.body.id).toBe(first.body.id);
+    const rows = await playgroundRows("org_archived");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ status: "active", archived_at: null });
   });
 
   it("keeps one key per user", async () => {

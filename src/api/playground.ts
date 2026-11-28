@@ -28,7 +28,7 @@ playgroundRouter.post("/key", async (c) => {
 
   // Usually one round trip: only the first call for a user inserts.
   const updated = await c.env.DB.prepare(
-    `UPDATE api_keys SET key_hash = ?, key_prefix = ?, expires_at = ?, status = 'active'
+    `UPDATE api_keys SET key_hash = ?, key_prefix = ?, expires_at = ?, status = 'active', archived_at = NULL
      WHERE organization_id = ? AND created_by = ? AND name = ?
      RETURNING id`,
   )
