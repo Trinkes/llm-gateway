@@ -246,6 +246,10 @@ export interface InferenceSnapshot {
   cacheTokensSavedTotal: number | null;
   draftTokensTotal: number | null;
   draftAcceptedTotal: number | null;
+  /** [fork] W32: seconds the kernel kept the server's GPU queues evicted. */
+  gpuEvictedSecondsTotal: number | null;
+  /** [fork] W32: prompt-cache entries dropped. */
+  cacheEvictedTotal: number | null;
 }
 
 export interface HostSnapshot {
@@ -368,6 +372,9 @@ export interface InferenceAvg {
   cache_hit_ratio: number | null;
   cache_saved_tps: number | null;
   draft_accept_ratio: number | null;
+  /** [fork] W32: amounts per bucket (summed, not averaged); null before migration 0013. */
+  gpu_evicted_s: number | null;
+  cache_evicted: number | null;
 }
 
 export interface HostAvg {
@@ -421,6 +428,13 @@ export interface LiveHistory {
   models: ModelActivity[];
 }
 
+/** [fork] W32: the box's GPU evictions while a request ran. */
+export interface GpuEvicted {
+  seconds: number;
+  /** False when some samples are missing: `seconds` is then a minimum. */
+  complete: boolean;
+}
+
 export interface SampleAt {
   /** The inference binding of the request's provider. */
   binding: string;
@@ -429,6 +443,7 @@ export interface SampleAt {
   resolutionS: 10 | 600;
   inference: InferenceAvg | null;
   host: HostAvg | null;
+  gpuEvicted: GpuEvicted | null;
 }
 
 /** A request row plus its key and user (GET /api/metrics/requests/:id). */

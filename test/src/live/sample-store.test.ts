@@ -95,8 +95,8 @@ describe("writeSamples", () => {
   it("chunks under the param limit", async () => {
     const rows = Array.from({ length: 50 }, (_, i) => inf(i * 10));
     const statements = insertStatements(e, rows, []);
-    // 13 bound columns -> 7 rows (91 params) per statement.
-    expect(statements.length).toBe(Math.ceil(50 / 7));
+    // 15 bound columns -> 6 rows (90 params) per statement.
+    expect(statements.length).toBe(Math.ceil(50 / 6));
     await env.DB.batch(statements);
     expect(await count("inference_samples", 10)).toBe(50);
   });
@@ -147,6 +147,27 @@ describe("rollupRecent", () => {
       gpu_power_w: 50,
       gpu_power_w_max: 50,
     });
+  });
+
+  it("rollup adds up evictions; all-missing stays null", async () => {
+    await writeSamples(
+      e,
+      [
+        inf(1200, { gpu_evicted_s: 134, cache_evicted: 2 }),
+        inf(1210, { gpu_evicted_s: 0.5, cache_evicted: 3 }),
+        inf(1220),
+        inf(1800),
+      ],
+      [],
+    );
+    await rollupRecent(e, 2400 + 100);
+    const r = await env.DB.prepare(
+      "SELECT ts, gpu_evicted_s, cache_evicted FROM inference_samples WHERE resolution_s = 600 ORDER BY ts",
+    ).all();
+    expect(r.results).toEqual([
+      { ts: 1200, gpu_evicted_s: 134.5, cache_evicted: 5 },
+      { ts: 1800, gpu_evicted_s: null, cache_evicted: null },
+    ]);
   });
 
   it("rollup splits wall and apu-only rows", async () => {

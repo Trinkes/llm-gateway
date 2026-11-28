@@ -22,7 +22,7 @@ import {
   type HostSampleRow,
   type InferenceSampleRow,
 } from "./sample-row";
-import { HOST_MAX, INFERENCE_MAX } from "./sample-store";
+import { HOST_MAX, INFERENCE_MAX, INFERENCE_SUM } from "./sample-store";
 import { hostBinding, inferenceBinding } from "./sources";
 import {
   spreadThroughput,
@@ -80,6 +80,14 @@ export interface SampleAt {
   resolutionS: 10 | 600;
   inference: InferenceAvg | null;
   host: HostAvg | null;
+  /** [fork] W32: GPU evictions while the request ran; null when not stored. */
+  gpuEvicted: GpuEvicted | null;
+}
+
+export interface GpuEvicted {
+  seconds: number;
+  /** False when some samples are missing: `seconds` is then a minimum. */
+  complete: boolean;
 }
 
 /** Bucket width in seconds: 10 s up to 2 h, else 10-minute multiples keeping <= 720 points. */
@@ -100,6 +108,8 @@ interface TableSpec {
   max: string[];
   /** Value columns grouped with MAX instead of AVG (non-averageable). */
   extra: string[];
+  /** Value columns added up instead of averaged (amounts per interval). */
+  sum: string[];
 }
 
 const KEYS = ["binding", "ts", "ok"];
@@ -108,12 +118,14 @@ const INFERENCE: TableSpec = {
   values: INFERENCE_COLUMNS.filter((c) => !KEYS.includes(c)),
   max: INFERENCE_MAX,
   extra: ["slots", "version"],
+  sum: INFERENCE_SUM,
 };
 const HOST: TableSpec = {
   table: "host_samples",
   values: HOST_COLUMNS.filter((c) => !KEYS.includes(c)),
   max: HOST_MAX,
   extra: [],
+  sum: [],
 };
 
 const maxName = (c: string) => `${c}_max`;
@@ -135,7 +147,7 @@ function rawStatement(
   ).bind(binding, from, to);
 }
 
-/** 10-minute rows of `[from, to)` grouped into `bucketS` buckets (avg of avgs, max of maxes). */
+/** 10-minute rows of `[from, to)` grouped into `bucketS` buckets (avg of avgs, max of maxes, sum of sums). */
 function groupedStatement(
   env: Env,
   spec: TableSpec,
@@ -148,9 +160,11 @@ function groupedStatement(
     `(ts / ${bucketS}) * ${bucketS} AS ts`,
     "MAX(ok) AS ok",
     "SUM(samples) AS samples",
-    ...spec.values.map((c) =>
-      spec.extra.includes(c) ? `MAX(${c}) AS ${c}` : `AVG(${c}) AS ${c}`,
-    ),
+    ...spec.values.map((c) => {
+      if (spec.extra.includes(c)) return `MAX(${c}) AS ${c}`;
+      if (spec.sum.includes(c)) return `SUM(${c}) AS ${c}`;
+      return `AVG(${c}) AS ${c}`;
+    }),
     ...spec.max.map((c) => `MAX(${maxName(c)}) AS ${maxName(c)}`),
   ];
   return env.DB.prepare(
@@ -325,6 +339,37 @@ function nearStatements(
   ];
 }
 
+/**
+ * GPU evictions in the 10 s rows overlapping `[start, end]`. The row at `ts`
+ * covers the 10 s before it, so each end can include up to 10 s more.
+ */
+function gpuEvictedStatement(
+  env: Env,
+  binding: string,
+  start: number,
+  end: number,
+): D1PreparedStatement {
+  const step = SAMPLE_INTERVAL_S;
+  const first = Math.ceil(start / step) * step;
+  const last = Math.ceil(end / step) * step;
+  return env.DB.prepare(
+    `SELECT SUM(gpu_evicted_s) AS seconds,
+            COUNT(gpu_evicted_s) AS known,
+            ? AS expected
+       FROM inference_samples
+      WHERE binding = ? AND resolution_s = ${step} AND ts >= ? AND ts <= ?`,
+  ).bind((last - first) / step + 1, binding, first, last);
+}
+
+function toGpuEvicted({ results }: { results: Raw[] }): GpuEvicted | null {
+  const row = results[0];
+  if (!row || row.seconds === null) return null;
+  return {
+    seconds: row.seconds as number,
+    complete: (row.known as number) >= (row.expected as number),
+  };
+}
+
 interface Picked<T> {
   ts: number;
   resolutionS: 10 | 600;
@@ -345,7 +390,8 @@ function pickRow<T>([near, rollup]: { results: Raw[] }[]): Picked<T> | null {
 /**
  * Box state around `ts` (unix s, a request's start) for a request to
  * `provider`: per table the nearest 10 s row within 10 s, else the 10-minute
- * row holding `ts`. Null when the provider is not a vpc provider of the org
+ * row holding `ts`; plus the GPU evictions until `end` (the request's end).
+ * Null when the provider is not a vpc provider of the org
  * or nothing is stored. One `DB.batch`.
  */
 export async function sampleAt(
@@ -353,16 +399,18 @@ export async function sampleAt(
   orgId: string,
   provider: string,
   ts: number,
+  end: number,
 ): Promise<SampleAt | null> {
   const binding = await providerVpcBinding(env, orgId, provider);
   if (binding === null) return null;
   const host = hostBinding(env, orgId);
   const results = await env.DB.batch<Raw>([
+    gpuEvictedStatement(env, binding, ts, end),
     ...nearStatements(env, INFERENCE, binding, ts),
     ...(host ? nearStatements(env, HOST, host.name, ts) : []),
   ]);
-  const inference = pickRow<InferenceAvg>(results.slice(0, 2));
-  const hostRow = host ? pickRow<HostAvg>(results.slice(2, 4)) : null;
+  const inference = pickRow<InferenceAvg>(results.slice(1, 3));
+  const hostRow = host ? pickRow<HostAvg>(results.slice(3, 5)) : null;
   const first = inference ?? hostRow;
   if (!first) return null;
   const rows = [inference, hostRow].filter((r) => r !== null);
@@ -374,5 +422,6 @@ export async function sampleAt(
       : ROLLUP_S,
     inference: inference?.avg ?? null,
     host: hostRow?.avg ?? null,
+    gpuEvicted: toGpuEvicted(results[0]),
   };
 }

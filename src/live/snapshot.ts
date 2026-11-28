@@ -59,6 +59,10 @@ export interface InferenceSnapshot {
   cacheTokensSavedTotal: number | null;
   draftTokensTotal: number | null;
   draftAcceptedTotal: number | null;
+  /** [fork] W32: seconds the kernel kept the server's GPU queues evicted. */
+  gpuEvictedSecondsTotal: number | null;
+  /** [fork] W32: prompt-cache entries dropped. */
+  cacheEvictedTotal: number | null;
 }
 
 export interface HostSnapshot {
@@ -184,6 +188,11 @@ export function toInference(
     ),
     draftTokensTotal: promValue(m, "halogen:draft_tokens_total"),
     draftAcceptedTotal: promValue(m, "halogen:draft_tokens_accepted_total"),
+    gpuEvictedSecondsTotal: promValue(
+      m,
+      "halogen:gpu_queues_evicted_seconds_total",
+    ),
+    cacheEvictedTotal: promValue(m, "halogen:cache_evicted_total"),
   };
 }
 

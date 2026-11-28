@@ -176,6 +176,17 @@ describe("queryHistory", () => {
     });
   });
 
+  it("long range adds up evictions instead of averaging them", async () => {
+    await infRow("HALOGEN", 600, 0, { gpu_evicted_s: 30, cache_evicted: 4 });
+    await infRow("HALOGEN", 600, 600, { gpu_evicted_s: 10, cache_evicted: 6 });
+    await infRow("HALOGEN", 600, 1200);
+    const h = await queryHistory(e, ORG, 0, 7 * 86400);
+    expect(h.inference!.points.map((p) => p.avg)).toMatchObject([
+      { gpu_evicted_s: 40, cache_evicted: 10 },
+      { gpu_evicted_s: null, cache_evicted: null },
+    ]);
+  });
+
   it("org without bindings gets empty series", async () => {
     await infRow("HALOGEN", 10, 100);
     await hostRow("BOXSTATS", 10, 100, 1);
@@ -358,7 +369,7 @@ describe("sampleAt", () => {
     await infRow("HALOGEN", 10, 990, { in_flight: 2 });
     await infRow("HALOGEN", 10, 1000, { in_flight: 5 });
     await hostRow("BOXSTATS", 10, 1000, 77);
-    const s = await sampleAt(e, ORG, "box", 992);
+    const s = await sampleAt(e, ORG, "box", 992, 992);
     expect(s).toMatchObject({
       binding: "HALOGEN",
       ts: 990,
@@ -372,7 +383,7 @@ describe("sampleAt", () => {
   it("falls back to the 600 row containing ts", async () => {
     await infRow("HALOGEN", 600, 600, { in_flight: 4 });
     await infRow("HALOGEN", 600, 1200, { in_flight: 8 });
-    const s = await sampleAt(e, ORG, "box", 1000);
+    const s = await sampleAt(e, ORG, "box", 1000, 1000);
     expect(s).toMatchObject({
       ts: 600,
       resolutionS: 600,
@@ -383,30 +394,57 @@ describe("sampleAt", () => {
 
   it("uses the host row when only it exists", async () => {
     await hostRow("BOXSTATS", 10, 1000, 5);
-    const s = await sampleAt(e, ORG, "box", 1000);
+    const s = await sampleAt(e, ORG, "box", 1000, 1000);
     expect(s).toMatchObject({ ts: 1000, resolutionS: 10, inference: null });
   });
 
   it("returns null when nothing is stored near ts", async () => {
     await infRow("HALOGEN", 10, 5000);
-    expect(await sampleAt(e, ORG, "box", 1000)).toBeNull();
+    expect(await sampleAt(e, ORG, "box", 1000, 1000)).toBeNull();
   });
 
   it("returns null for a provider without vpc transport", async () => {
     await infRow("HALOGEN", 10, 1000);
-    expect(await sampleAt(e, ORG, "openai", 1000)).toBeNull();
+    expect(await sampleAt(e, ORG, "openai", 1000, 1000)).toBeNull();
+  });
+
+  it("adds up GPU evictions of the samples overlapping the request", async () => {
+    // Request 1003-1025: rows 1010, 1020 and 1030 cover (1000, 1030].
+    await infRow("HALOGEN", 10, 1000, { gpu_evicted_s: 100 });
+    await infRow("HALOGEN", 10, 1010, { gpu_evicted_s: 1 });
+    await infRow("HALOGEN", 10, 1020, { gpu_evicted_s: 2 });
+    await infRow("HALOGEN", 10, 1030, { gpu_evicted_s: 4 });
+    await infRow("HALOGEN", 10, 1040, { gpu_evicted_s: 100 });
+    await infRow("OTHER", 10, 1020, { gpu_evicted_s: 100 });
+    await infRow("HALOGEN", 600, 1200, { gpu_evicted_s: 100 });
+    const s = await sampleAt(e, ORG, "box", 1003, 1025);
+    expect(s!.gpuEvicted).toEqual({ seconds: 7, complete: true });
+  });
+
+  it("marks the request's GPU evictions incomplete when samples are missing", async () => {
+    await infRow("HALOGEN", 10, 1010, { gpu_evicted_s: 5 });
+    await infRow("HALOGEN", 10, 1020, { gpu_evicted_s: null });
+    const s = await sampleAt(e, ORG, "box", 1003, 1025);
+    expect(s!.gpuEvicted).toEqual({ seconds: 5, complete: false });
+  });
+
+  it("has no GPU evictions for a request without any stored amount", async () => {
+    await infRow("HALOGEN", 600, 600, { gpu_evicted_s: 9 });
+    const s = await sampleAt(e, ORG, "box", 1003, 1025);
+    expect(s!.resolutionS).toBe(600);
+    expect(s!.gpuEvicted).toBeNull();
   });
 
   it("uses one D1 batch", async () => {
     const spy = vi.spyOn(env.DB, "batch");
-    await sampleAt(e, ORG, "box", 1000);
+    await sampleAt(e, ORG, "box", 1000, 1020);
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
   it("only reads the host table when no host binding exists", async () => {
     await infRow("HALOGEN", 10, 1000);
     const only = { ...e, HOST_METRICS_BINDINGS: "" } as unknown as Env;
-    const s = await sampleAt(only, ORG, "box", 1000);
+    const s = await sampleAt(only, ORG, "box", 1000, 1000);
     expect(s!.host).toBeNull();
     expect(s!.inference).not.toBeNull();
   });
