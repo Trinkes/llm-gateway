@@ -22,16 +22,34 @@ import {
   initialProviderSelection,
   keyProviderIds,
 } from "../lib/keyProviders";
+import { groupKeysByView, type KeyView } from "../lib/keyViews";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, KeyRound, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
+import {
+  Archive,
+  ArchiveRestore,
+  Copy,
+  KeyRound,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+
+const KEY_VIEWS: { value: KeyView; label: string }[] = [
+  { value: "active", label: "Active" },
+  { value: "inactive", label: "Inactive" },
+  { value: "archived", label: "Archived" },
+];
 
 export function ApiKeysPage() {
   const qc = useQueryClient();
   const [creating, setCreating] = useState(false);
   const [editingKey, setEditingKey] = useState<ApiKeyView | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<ApiKeyView | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<ApiKeyView | null>(null);
+  const [view, setView] = useState<KeyView>("active");
   const [created, setCreated] = useState<{
     id: string;
     key: string;
@@ -64,19 +82,30 @@ export function ApiKeysPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["keys"] }),
   });
 
+  const setArchived = useMutation({
+    mutationFn: ({ id, archived }: { id: string; archived: boolean }) =>
+      apiSend("POST", `/api/keys/${id}/${archived ? "archive" : "unarchive"}`),
+    onMutate: () => setError(null),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["keys"] }),
+    onError: (err) => setError((err as Error).message),
+  });
+
   const rotate = useMutation({
     mutationFn: (id: string) =>
       apiSend<{ id: string; key: string; endpoint: string }>(
         "POST",
         `/api/keys/${id}/rotate`,
       ),
-    onSuccess: (data) =>
+    onSuccess: (data) => {
       setCreated({
         id: data.id,
         key: data.key,
         name: "rotated key",
         endpoint: data.endpoint,
-      }),
+      });
+      // Rotating a revoked key makes it active again.
+      qc.invalidateQueries({ queryKey: ["keys"] });
+    },
     onError: (err) => setError((err as Error).message),
   });
 
@@ -90,6 +119,8 @@ export function ApiKeysPage() {
     );
 
   const list = keys.data?.keys ?? [];
+  const groups = groupKeysByView(list, Math.floor(Date.now() / 1000));
+  const visible = groups[view];
 
   return (
     <div className="space-y-6">
@@ -110,6 +141,26 @@ export function ApiKeysPage() {
         </Button>
       </div>
 
+      {list.length > 0 && (
+        <div
+          role="group"
+          aria-label="Filter keys"
+          className="flex flex-wrap gap-2"
+        >
+          {KEY_VIEWS.map((v) => (
+            <Button
+              key={v.value}
+              size="sm"
+              variant={view === v.value ? "primary" : "outline"}
+              aria-pressed={view === v.value}
+              onClick={() => setView(v.value)}
+            >
+              {v.label} ({groups[v.value].length})
+            </Button>
+          ))}
+        </div>
+      )}
+
       {list.length === 0 ? (
         <Card>
           <EmptyState
@@ -117,6 +168,10 @@ export function ApiKeysPage() {
             title="No API keys yet"
             description="Create a key and use it as the bearer token when calling /v1/chat/completions."
           />
+        </Card>
+      ) : visible.length === 0 ? (
+        <Card>
+          <EmptyState icon={<KeyRound size={36} />} title={`No ${view} keys`} />
         </Card>
       ) : (
         <Card>
@@ -136,7 +191,7 @@ export function ApiKeysPage() {
                 </tr>
               </thead>
               <tbody>
-                {list.map((k) => (
+                {visible.map((k) => (
                   <tr
                     key={k.id}
                     className="border-b border-gray-50 last:border-0"
@@ -191,34 +246,59 @@ export function ApiKeysPage() {
                     </td>
                     <td className="px-5 py-3 text-right">
                       <div className="inline-flex gap-1">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            setError(null);
-                            setEditingKey(k);
-                          }}
-                          title="Edit"
-                        >
-                          <Pencil size={13} />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => rotate.mutate(k.id)}
-                          title="Rotate"
-                        >
-                          <RotateCcw size={13} />
-                        </Button>
-                        {k.status === "active" && (
+                        {view === "archived" ? (
                           <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => setRevokeTarget(k)}
-                            title="Revoke"
+                            onClick={() =>
+                              setArchived.mutate({ id: k.id, archived: false })
+                            }
+                            title="Unarchive"
+                            aria-label="Unarchive"
                           >
-                            <Trash2 size={13} className="text-red-500" />
+                            <ArchiveRestore size={13} />
                           </Button>
+                        ) : (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => {
+                                setError(null);
+                                setEditingKey(k);
+                              }}
+                              title="Edit"
+                            >
+                              <Pencil size={13} />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => rotate.mutate(k.id)}
+                              title="Rotate"
+                            >
+                              <RotateCcw size={13} />
+                            </Button>
+                            {k.status === "active" && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setRevokeTarget(k)}
+                                title="Revoke"
+                              >
+                                <Trash2 size={13} className="text-red-500" />
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setArchiveTarget(k)}
+                              title="Archive"
+                              aria-label="Archive"
+                            >
+                              <Archive size={13} />
+                            </Button>
+                          </>
                         )}
                       </div>
                     </td>
@@ -286,6 +366,28 @@ export function ApiKeysPage() {
             Are you sure you want to revoke{" "}
             <strong>{revokeTarget?.name}</strong>? Any applications or SDKs
             using this key will immediately receive 401 Unauthorized errors.
+          </p>
+        }
+      />
+
+      <ConfirmModal
+        open={archiveTarget != null}
+        onClose={() => setArchiveTarget(null)}
+        onConfirm={() => {
+          if (archiveTarget) {
+            setArchived.mutate({ id: archiveTarget.id, archived: true });
+            setArchiveTarget(null);
+          }
+        }}
+        title={`Archive key "${archiveTarget?.name}"?`}
+        confirmLabel="Archive Key"
+        tone="danger"
+        message={
+          <p>
+            This revokes the key immediately and moves it to Archived. Its usage
+            history is kept. Unarchiving it later will not reactivate it.
+            {archiveTarget?.name === "Playground" &&
+              " The next playground request for a new key will unarchive and reactivate it."}
           </p>
         }
       />

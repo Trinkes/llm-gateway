@@ -15,6 +15,7 @@ export interface ApiKeyView {
   createdAt: number;
   expiresAt: number | null;
   lastUsedAt: number | null;
+  archivedAt: number | null;
   createdBy: string;
   endpoint?: string;
 }
