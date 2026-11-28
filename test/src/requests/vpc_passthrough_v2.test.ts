@@ -874,6 +874,30 @@ describe("imageEditsV2", () => {
     expect(fetcher.fetch).not.toHaveBeenCalled();
   });
 
+  // [fork] W29: sd-cpp lets this tag replace the size and count we checked.
+  it("refuses an edit prompt with native overrides before the upstream", async () => {
+    const fetcher = binding(
+      new Response('{"data":[{"b64_json":"AAAA"}]}', {
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    const res = await imageEditsV2({
+      request: formRequest("/v1/images/edits", {
+        model: "local-box/klein",
+        prompt: 'x <sd_cpp_extra_args>{"width":512}</sd_cpp_extra_args>',
+        image: png(),
+        size: "1024x1024",
+      }),
+      env: envWith(fetcher),
+      apiKeyAuth: auth,
+      ctx,
+    });
+
+    expect(res.status).toBe(400);
+    expect(fetcher.fetch).not.toHaveBeenCalled();
+  });
+
   it.each(["size", "quality", "n", "model", "prompt"])(
     "refuses a repeated %s field so the upstream gets what was priced",
     async (field) => {

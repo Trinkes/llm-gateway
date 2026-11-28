@@ -318,6 +318,22 @@ describe("imageGenerationsV2", () => {
     expect(binding.fetch).not.toHaveBeenCalled();
   });
 
+  // [fork] W29: sd-cpp lets this tag replace the size and count we checked.
+  it.each([
+    'a cat <sd_cpp_extra_args>{"width":512}</sd_cpp_extra_args>',
+    'a cat <sd_cpp_extra_args>{"width":512}',
+    "<sd_cpp_<sd_cpp_extra_args>{}</sd_cpp_extra_args>extra_args>",
+  ])("refuses the prompt %j before it reaches the upstream", async (prompt) => {
+    const binding = { fetch: vi.fn().mockResolvedValue(imageResponse()) };
+
+    const res = await generate(boxEnv(binding), {
+      body: { model: "local-box/z-image-turbo", prompt, size: "1024x1024" },
+    });
+
+    expect(res.status).toBe(400);
+    expect(binding.fetch).not.toHaveBeenCalled();
+  });
+
   it("accepts size auto", async () => {
     const binding = { fetch: vi.fn().mockResolvedValue(imageResponse()) };
 

@@ -4,6 +4,7 @@
 // heartbeat) lives in vpc-route.ts.
 import { imageOutputTokens } from "../metrics/image-tokens";
 import { imageCount } from "../metrics/request-kinds";
+import { imagePromptError } from "./image-prompt";
 import { imageSizeError } from "./image-size";
 import {
   invalid,
@@ -48,6 +49,8 @@ const IMAGE_GENERATIONS: VpcRouteSpec = {
     if (typeof body.prompt !== "string" || !body.prompt.trim()) {
       return invalid("prompt is required");
     }
+    const promptError = imagePromptError(body.prompt);
+    if (promptError) return invalid(promptError);
     // [fork] W19, W29: only a size we can price, within the cap, goes upstream.
     const sizeError = imageSizeError(body.size);
     if (sizeError) return invalid(sizeError);
