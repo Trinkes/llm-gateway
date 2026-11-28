@@ -39,7 +39,7 @@ async function stub() {
 
 beforeAll(async () => {
   await env.DB.exec(
-    "CREATE TABLE IF NOT EXISTS request_metrics (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, user_id TEXT, api_key_id TEXT, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, method TEXT NOT NULL, status_code INTEGER NOT NULL, latency_ms INTEGER NOT NULL, tokens_input INTEGER, tokens_output INTEGER, tokens_cached INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER, cost_usd REAL, error_message TEXT, cache_hit INTEGER NOT NULL DEFAULT 0, ttft_ms INTEGER, decode_ms INTEGER, units INTEGER);",
+    "CREATE TABLE IF NOT EXISTS request_metrics (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, user_id TEXT, api_key_id TEXT, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, method TEXT NOT NULL, status_code INTEGER NOT NULL, latency_ms INTEGER NOT NULL, tokens_input INTEGER, tokens_output INTEGER, tokens_cached INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER, cost_usd REAL, error_message TEXT, cache_hit INTEGER NOT NULL DEFAULT 0, ttft_ms INTEGER, decode_ms INTEGER, units INTEGER, queue_binding TEXT, queue_wait_ms INTEGER, queue_priority TEXT, queue_outcome TEXT);",
   );
 });
 
@@ -176,6 +176,88 @@ describe("MetricsBuffer DO", () => {
       .bind(ORG)
       .first();
     expect(row).toEqual({ units: 2 });
+  });
+
+  it("writes the queue fields through the buffer to D1", async () => {
+    const s = await stub();
+    await s.fetch("http://internal/push", {
+      method: "POST",
+      body: JSON.stringify({
+        entries: [
+          metric({
+            queue_binding: "IMAGEGEN",
+            queue_wait_ms: 0,
+            queue_priority: "low",
+            queue_outcome: "granted",
+          }),
+        ],
+      }),
+    });
+    await s.fetch("http://internal/flush");
+    const row = await env.DB.prepare(
+      `SELECT queue_binding, queue_wait_ms, queue_priority, queue_outcome
+       FROM request_metrics WHERE organization_id = ?`,
+    )
+      .bind(ORG)
+      .first();
+    expect(row).toEqual({
+      queue_binding: "IMAGEGEN",
+      queue_wait_ms: 0,
+      queue_priority: "low",
+      queue_outcome: "granted",
+    });
+  });
+
+  it("writes NULL queue fields for rows from an older Worker", async () => {
+    const s = await stub();
+    await s.fetch("http://internal/push", {
+      method: "POST",
+      body: JSON.stringify({ entries: [metric()] }),
+    });
+    await s.fetch("http://internal/flush");
+    const row = await env.DB.prepare(
+      `SELECT queue_binding, queue_wait_ms, queue_priority, queue_outcome
+       FROM request_metrics WHERE organization_id = ?`,
+    )
+      .bind(ORG)
+      .first();
+    expect(row).toEqual({
+      queue_binding: null,
+      queue_wait_ms: null,
+      queue_priority: null,
+      queue_outcome: null,
+    });
+  });
+
+  it("adds the queue columns in place and keeps buffered rows", async () => {
+    const s = await stub();
+    await runInDurableObject(s, (_instance, state) => {
+      state.storage.sql.exec(
+        "CREATE TABLE metrics_buffer (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, api_key_id TEXT, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, method TEXT NOT NULL, status_code INTEGER NOT NULL, latency_ms INTEGER NOT NULL, tokens_input INTEGER, tokens_output INTEGER, tokens_cached INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER, cost_usd REAL, error_message TEXT, cache_hit INTEGER NOT NULL DEFAULT 0, ttft_ms INTEGER, decode_ms INTEGER, units INTEGER)",
+      );
+      state.storage.sql.exec(
+        `INSERT INTO metrics_buffer (id, organization_id, timestamp, provider, model, method, status_code, latency_ms)
+         VALUES ('legacy_row', ?, 1000, 'local', 'm', 'chat', 200, 5)`,
+        ORG,
+      );
+    });
+    await s.fetch("http://internal/push", {
+      method: "POST",
+      body: JSON.stringify({
+        entries: [metric({ queue_binding: "IMAGEGEN", queue_wait_ms: 7 })],
+      }),
+    });
+    await s.fetch("http://internal/flush");
+    const { results } = await env.DB.prepare(
+      `SELECT id, queue_binding, queue_wait_ms FROM request_metrics
+       WHERE organization_id = ? ORDER BY timestamp`,
+    )
+      .bind(ORG)
+      .all();
+    expect(results).toEqual([
+      { id: "legacy_row", queue_binding: null, queue_wait_ms: null },
+      expect.objectContaining({ queue_binding: "IMAGEGEN", queue_wait_ms: 7 }),
+    ]);
   });
 
   it("stores NULL timings for rows pushed without them", async () => {

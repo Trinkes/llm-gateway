@@ -1,3 +1,5 @@
+import type { Priority } from "../queue/priority";
+import type { QueueOutcome } from "../queue/types";
 import { kindInfo, type KindUnit } from "./request-kinds";
 
 /** Status filter for the request log. */
@@ -56,6 +58,11 @@ export interface RequestLogRow {
   decode_ms: number | null;
   /** [fork] W17: image count for image rows, null otherwise. */
   units: number | null;
+  /** [fork] W31: the call's gateway queue result; null without a queue. */
+  queue_binding: string | null;
+  queue_wait_ms: number | null;
+  queue_priority: Priority | null;
+  queue_outcome: QueueOutcome | null;
   /** [fork] W17: unit and label of `method`, attached after the query. */
   kind_unit: KindUnit;
   kind_label: string;
@@ -98,7 +105,8 @@ type RawRow = Omit<RequestLogRow, "kind_unit" | "kind_label">;
 const ROW_COLUMNS = `m.id, m.api_key_id, m.timestamp, m.provider, m.model, m.method,
   m.status_code, m.latency_ms, m.tokens_input, m.tokens_output, m.tokens_cached,
   m.tokens_cache_read, m.tokens_cache_write, m.cost_usd, m.error_message,
-  m.cache_hit, m.ttft_ms, m.decode_ms, m.units`;
+  m.cache_hit, m.ttft_ms, m.decode_ms, m.units,
+  m.queue_binding, m.queue_wait_ms, m.queue_priority, m.queue_outcome`;
 
 const STATUS_SQL: Record<RequestStatusFilter, string> = {
   success: "m.status_code < 400",

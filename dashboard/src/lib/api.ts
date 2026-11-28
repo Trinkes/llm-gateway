@@ -200,6 +200,10 @@ export interface KeyKindUsage extends KindInfo {
   units: number;
 }
 
+// [fork] W31: mirror src/queue/priority.ts and src/queue/types.ts.
+export type Priority = "high" | "normal" | "low";
+export type QueueOutcome = "granted" | "timeout" | "full" | "left" | "bypassed";
+
 export interface RequestRow {
   id: string;
   api_key_id: string | null;
@@ -222,6 +226,11 @@ export interface RequestRow {
   decode_ms?: number | null;
   /** [fork] W17: count of the kind's own unit (images); null for token kinds. */
   units?: number | null;
+  /** [fork] W31: the call's gateway queue result; null without a queue. */
+  queue_binding?: string | null;
+  queue_wait_ms?: number | null;
+  queue_priority?: Priority | null;
+  queue_outcome?: QueueOutcome | null;
   /** [fork] W17: unit and label of `method`, attached by the API. */
   kind_unit: KindUnit;
   kind_label: string;

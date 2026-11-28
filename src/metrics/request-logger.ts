@@ -1,5 +1,6 @@
 import { inFlightLabel } from "../live/in-flight";
 import { trackInFlight, untrackInFlight } from "../live/in-flight-tracker";
+import type { QueueResult } from "../queue/types";
 import { newUuid } from "../utils/crypto";
 import { pushMetric, MetricDraft } from "./collector";
 import { computeCostUsd, getModelPricing, TokenUsage } from "./cost-tracker";
@@ -14,6 +15,8 @@ export interface ChatAttempt {
   method: string; // [fork] W15, W17: request kind, see request-kinds.ts
   /** [fork] W24: the Live page's in-flight entry this attempt ends. */
   inFlightId?: string;
+  /** [fork] W31: set after startAttempt; read when the row is recorded. */
+  queue?: QueueResult;
 }
 
 /**
@@ -120,6 +123,10 @@ export async function recordChatRequest(
     ttft_ms: outcome.timings?.ttftMs ?? null,
     decode_ms: outcome.timings?.decodeMs ?? null,
     units: outcome.units ?? null,
+    queue_binding: attempt.queue?.binding ?? null,
+    queue_wait_ms: attempt.queue?.waitMs ?? null,
+    queue_priority: attempt.queue?.priority ?? null,
+    queue_outcome: attempt.queue?.outcome ?? null,
     in_flight_id: attempt.inFlightId ?? null,
   };
   await pushMetric(env, draft);
