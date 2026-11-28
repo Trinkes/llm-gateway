@@ -398,6 +398,39 @@ export interface RequestPage {
   offset: number;
 }
 
+/** [fork] W24: one audit log entry (GET /api/audit). */
+export interface AuditEntry {
+  id: string;
+  timestamp: number;
+  action: string;
+  resource_type: string;
+  resource_id: string | null;
+  user_id: string;
+  /** Null when the user was deleted. */
+  user_name: string | null;
+  user_email: string | null;
+  /** Parsed JSON, raw text when not JSON, or null. */
+  details: unknown;
+}
+
+/** [fork] W24: one page of the audit log. */
+export interface AuditPage {
+  entries: AuditEntry[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+/** [fork] W24: entries per action + resource type + actor (GET /api/audit/facets). */
+export interface AuditFacet {
+  action: string;
+  resource_type: string;
+  user_id: string;
+  user_name: string | null;
+  user_email: string | null;
+  entries: number;
+}
+
 /** One time bucket of a key's traffic. */
 export interface KeySeriesPoint {
   /** Bucket start, unix seconds (UTC hour or day). */

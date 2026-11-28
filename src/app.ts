@@ -1,4 +1,5 @@
 import { alertsRouter } from "./api/alerts";
+import { auditRouter } from "./api/audit";
 import { bootstrapRouter } from "./api/bootstrap";
 import { emailAdminRouter } from "./api/email-admin";
 import { healthRouter } from "./api/health";
@@ -165,6 +166,21 @@ export function createApp(): Hono<AppBindings> {
     adminWriteGuard,
   );
   app.route("/api/power", powerRouter);
+
+  // [fork] W24: the tenant's audit log (Audit page), owner/admin only.
+  app.use(
+    "/api/audit",
+    sessionAuthMiddleware,
+    requireOrgMember,
+    requireAdmin(),
+  );
+  app.use(
+    "/api/audit/*",
+    sessionAuthMiddleware,
+    requireOrgMember,
+    requireAdmin(),
+  );
+  app.route("/api/audit", auditRouter);
 
   // Tenant URL prefix (base URL) management: reads are member+, writes admin.
   app.use(

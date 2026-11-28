@@ -4,6 +4,7 @@ import { ProtectedRoute } from "./components/ProtectedRoute";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { ApiKeyDetailPage } from "./pages/ApiKeyDetailPage";
 import { ApiKeysPage } from "./pages/ApiKeysPage";
+import { AuditPage } from "./pages/AuditPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { EmailPage } from "./pages/EmailPage";
 import { LandingPage } from "./pages/LandingPage";
@@ -51,6 +52,7 @@ export default function App() {
           <Route path="/requests" element={<RequestsPage />} />
           <Route path="/email" element={<EmailPage />} />
           <Route path="/team" element={<TeamPage />} />
+          <Route path="/audit" element={<AuditPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Route>
       </Route>
