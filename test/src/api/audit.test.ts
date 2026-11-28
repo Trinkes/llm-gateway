@@ -202,6 +202,8 @@ describe("GET /api/audit", () => {
     const second = await get("/api/audit?limit=2&offset=2");
     expect(second.body).toMatchObject({ total: 4, limit: 2, offset: 2 });
     expect(second.body.entries.map((e) => e.id)).toEqual(["a2", "a1"]);
+    const past = await get("/api/audit?limit=2&offset=10");
+    expect(past.body).toMatchObject({ total: 4, entries: [] });
   });
 
   it("caps and floors the limit", async () => {

@@ -39,7 +39,6 @@ export interface AuditFacet {
 
 type AuditRow = Omit<AuditEntry, "details"> & {
   details: string | null;
-  total: number;
 };
 
 function whereClause(filters: AuditFilters): {
@@ -82,8 +81,8 @@ function parseDetails(raw: string | null): unknown {
 
 /**
  * One page of the tenant's audit log, newest first, plus the total match
- * count. Actor names come from a join and the total from a window function,
- * so a page is a single query.
+ * count. Actor names come from a join; the count and the page go in one D1
+ * batch (one round trip), so the total stays right past the last page.
  */
 export async function listAuditEntries(
   env: Env,
@@ -92,22 +91,25 @@ export async function listAuditEntries(
   offset: number,
 ): Promise<{ entries: AuditEntry[]; total: number }> {
   const where = whereClause(filters);
-  const { results } = await env.DB.prepare(
-    `SELECT a.id, a.timestamp, a.action, a.resource_type, a.resource_id,
-            a.user_id, u.name AS user_name, u.email AS user_email, a.details,
-            COUNT(*) OVER () AS total
-     FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id
-     WHERE ${where.sql}
-     ORDER BY a.timestamp DESC, a.id DESC
-     LIMIT ? OFFSET ?`,
-  )
-    .bind(...where.params, limit, offset)
-    .all<AuditRow>();
-  const entries = results.map(({ total: _total, details, ...row }) => ({
+  const [count, page] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT COUNT(*) AS total FROM audit_logs a WHERE ${where.sql}`,
+    ).bind(...where.params),
+    env.DB.prepare(
+      `SELECT a.id, a.timestamp, a.action, a.resource_type, a.resource_id,
+              a.user_id, u.name AS user_name, u.email AS user_email, a.details
+       FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id
+       WHERE ${where.sql}
+       ORDER BY a.timestamp DESC, a.rowid DESC
+       LIMIT ? OFFSET ?`,
+    ).bind(...where.params, limit, offset),
+  ]);
+  const entries = (page.results as AuditRow[]).map(({ details, ...row }) => ({
     ...row,
     details: parseDetails(details),
   }));
-  return { entries, total: Number(results[0]?.total ?? 0) };
+  const total = (count.results[0] as { total?: number } | undefined)?.total;
+  return { entries, total: Number(total ?? 0) };
 }
 
 /** Actions, resource types and actors present in the tenant's log. */
