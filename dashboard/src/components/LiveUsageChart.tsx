@@ -1,14 +1,8 @@
 // [fork] CPU, RAM, GPU and GPU memory use (%) over time.
+import { USAGE_LINES } from "../lib/liveBoxLines";
 import { fmtPctTick } from "../lib/liveChart";
 import type { LivePoint } from "../lib/liveSeries";
-import { LiveLineChart, type ChartLine } from "./LiveLineChart";
-
-const LINES: ChartLine<LivePoint>[] = [
-  { key: "cpuPercent", name: "CPU %", color: "#ef4444" },
-  { key: "ramPct", name: "RAM %", color: "#10b981" },
-  { key: "gpuBusyPercent", name: "GPU %", color: "#f59e0b" },
-  { key: "gpuMemPct", name: "GPU memory %", color: "#6366f1", dashed: true },
-];
+import { LiveLineChart } from "./LiveLineChart";
 
 export function LiveUsageChart({
   data,
@@ -22,7 +16,7 @@ export function LiveUsageChart({
     <LiveLineChart
       data={data}
       domain={domain}
-      lines={LINES}
+      lines={USAGE_LINES}
       left={{ domain: [0, 100], tick: fmtPctTick }}
     />
   );

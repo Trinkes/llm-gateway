@@ -13,30 +13,40 @@ export function fmtElapsed(ms: number): string {
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
 }
 
-/** "Running" or "Queued #2" (the second call waiting). */
+/**
+ * "In progress" or "Queued #2" (the second call waiting). Not "Running": only
+ * image calls have a known queue here, so a chat call in progress may still be
+ * waiting for a slot in the inference server's own queue.
+ */
 export function inFlightState(e: InFlightEntry): string {
-  return e.state === "running" ? "Running" : `Queued #${e.position}`;
+  return e.state === "running" ? "In progress" : `Queued #${e.position}`;
 }
 
 /** Calls per state, for the card's subtitle. */
 export function inFlightCounts(entries: InFlightEntry[]): {
-  running: number;
+  inProgress: number;
   queued: number;
 } {
   const queued = entries.filter((e) => e.state === "queued").length;
-  return { running: entries.length - queued, queued };
+  return { inProgress: entries.length - queued, queued };
 }
 
-/** Badge tone and text of a backend's activity. */
+/**
+ * Badge tone and text of a backend's activity. Only image calls queue here
+ * (SERIAL_KINDS in src/live/in-flight.ts), hence "image queue".
+ */
 export function backendActivity(b: BackendStatus): {
   tone: "gray" | "blue" | "amber";
   text: string;
 } {
   if (b.activity === "queued") {
-    return { tone: "amber", text: `${b.running} running · ${b.queued} queued` };
+    return {
+      tone: "amber",
+      text: `${b.running} in progress · ${b.queued} in image queue`,
+    };
   }
   if (b.activity === "busy")
-    return { tone: "blue", text: `${b.running} running` };
+    return { tone: "blue", text: `${b.running} in progress` };
   return { tone: "gray", text: "Idle" };
 }
 

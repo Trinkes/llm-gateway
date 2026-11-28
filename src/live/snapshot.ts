@@ -80,21 +80,27 @@ export interface HostSnapshot {
   gpuPowerW: number | null;
   /** [fork] W14: wall watts from the plug poller (textfile collector); null when down or stale. */
   wallPowerW: number | null;
+  /** [fork] W26: seconds since the plug was read (box clock); null without a reading. */
+  wallAgeS: number | null;
 }
 
 /** [fork] W14: a plug reading older than this (box clock) is treated as missing. */
 export const WALL_MAX_AGE_S = 30;
 
-/** Wall watts when the poller's last read succeeded and is fresh on the box's own clock. */
-function wallPower(m: PromSample[]): number | null {
+/** Wall watts and their age when the poller's last read succeeded and is fresh on the box's own clock. */
+function wallReading(
+  m: PromSample[],
+): Pick<HostSnapshot, "wallPowerW" | "wallAgeS"> {
+  const missing = { wallPowerW: null, wallAgeS: null };
   const now = promValue(m, "node_time_seconds");
   const readAt = promValue(m, "kasa_plug_read_timestamp_seconds");
   if (promValue(m, "kasa_plug_up") !== 1 || now === null || readAt === null) {
-    return null;
+    return missing;
   }
-  return now - readAt <= WALL_MAX_AGE_S
-    ? promValue(m, "kasa_plug_power_watts")
-    : null;
+  const watts = promValue(m, "kasa_plug_power_watts");
+  return watts !== null && now - readAt <= WALL_MAX_AGE_S
+    ? { wallPowerW: watts, wallAgeS: Math.max(0, now - readAt) }
+    : missing;
 }
 
 export interface LiveSnapshot {
@@ -240,7 +246,7 @@ export function toHost(
       "amdgpu",
       "power1",
     ),
-    wallPowerW: wallPower(m),
+    ...wallReading(m),
   };
 }
 

@@ -1,9 +1,9 @@
 // [fork] Shared line chart of the Live page: a real time axis, a left and an
 // optional right value axis, and the cursor synced with the other Live charts.
+// No legend: the LiveStatRow above each chart names its lines.
 import { LIVE_SYNC, axisTick } from "../lib/liveChart";
 import {
   CartesianGrid,
-  Legend,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -96,7 +96,6 @@ export function LiveLineChart<P extends { t: number }>({
           formatter={(value, _name, item) => formatValue(value, item.dataKey)}
           labelFormatter={(t) => new Date(Number(t)).toLocaleString()}
         />
-        <Legend wrapperStyle={{ fontSize: 12 }} />
         {lines.map((l) => (
           <Line
             key={l.key}

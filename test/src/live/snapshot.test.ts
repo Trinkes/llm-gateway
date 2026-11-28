@@ -137,6 +137,18 @@ describe("toHost", () => {
     expect(toHost("BOXSTATS", text)!.wallPowerW).toBe(178.5);
   });
 
+  it("reports the wall reading's age on the box clock, never negative", () => {
+    expect(toHost("BOXSTATS", plug())!.wallAgeS).toBe(4.25);
+    const ahead = plug({ read: 1764070580, now: 1764070575 });
+    expect(toHost("BOXSTATS", ahead)!.wallAgeS).toBe(0);
+  });
+
+  it("has no wall age without a usable reading", () => {
+    const stale = plug({ read: 1764070000, now: 1764070031 });
+    expect(toHost("BOXSTATS", stale)!.wallAgeS).toBeNull();
+    expect(toHost("BOXSTATS", plug({ up: 0 }))!.wallAgeS).toBeNull();
+  });
+
   it("stale plug reading is ignored", () => {
     const text = plug({ read: 1764070000, now: 1764070031 });
     expect(toHost("BOXSTATS", text)!.wallPowerW).toBeNull();

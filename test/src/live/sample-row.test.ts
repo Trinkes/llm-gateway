@@ -48,6 +48,7 @@ function host(over: Partial<HostSnapshot> = {}): HostSnapshot {
     ssdTempC: 40,
     gpuPowerW: 80,
     wallPowerW: null,
+    wallAgeS: null,
     ...over,
   };
 }

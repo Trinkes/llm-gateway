@@ -1,6 +1,5 @@
 // [fork] W12: pure helpers behind the Live page charts and range picker.
 import type { LiveHistory, ThroughputPoint } from "./api";
-import { pct } from "./format";
 import { LIVE_RANGES } from "./liveHistory";
 import { LIVE_GAP_MS, LIVE_HISTORY_POINTS, LIVE_POLL_MS } from "./liveSeries";
 import type { RangePreset } from "./timeRange";
@@ -224,11 +223,6 @@ export function fmtC(value: number | null): string {
 /** [fork] W14: watts as "179 W", a dash for null. */
 export function fmtW(value: number | null): string {
   return value === null ? "—" : `${Math.round(value)} W`;
-}
-
-/** A 0-100 value (already a percentage) as "42%". */
-export function fmtPctValue(value: number | null): string {
-  return value === null ? "Unavailable" : pct(value / 100);
 }
 
 /** Charts sharing this id move their hover cursor and tooltip together. */

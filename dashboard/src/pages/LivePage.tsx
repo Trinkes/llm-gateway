@@ -4,35 +4,17 @@
 // of that window wherever it did not poll (before load, hidden tab); past ranges
 // read the stored history (GET /api/live/history) through LiveHistoryView.
 import { LiveBackendsCard } from "../components/LiveBackendsCard";
-import { LiveGauge } from "../components/LiveGauge";
+import { LiveBusyCard } from "../components/LiveBusyCard";
 import { LiveHistoryView } from "../components/LiveHistoryView";
 import { LiveInFlightCard } from "../components/LiveInFlightCard";
-import { LiveModelsCard } from "../components/LiveModelsCard";
-import { LiveTempChart } from "../components/LiveTempChart";
-import {
-  DECODE_COLOR,
-  LiveThroughputChart,
-  PREFILL_COLOR,
-} from "../components/LiveThroughputChart";
+import { LiveLastRequest } from "../components/LiveLastRequest";
+import { LiveThroughputCard } from "../components/LiveThroughputCard";
 import { LiveTrendCards } from "../components/LiveTrendCards";
 import { RamBreakdownBar } from "../components/RamBreakdownBar";
-import { ThroughputStat } from "../components/ThroughputStat";
 import { TimeRangeControl } from "../components/TimeRangeControl";
-import { Badge, Card, EmptyState, Spinner, StatCard } from "../components/ui";
+import { Badge, EmptyState, Spinner } from "../components/ui";
 import { apiGet, liveHistory, type LiveSnapshot } from "../lib/api";
 import {
-  fmtCount,
-  fmtDateTime,
-  fmtMs,
-  fmtTokens,
-  fmtTps,
-  pct,
-  rowDecodeTps,
-} from "../lib/format";
-import {
-  fmtC,
-  fmtW,
-  fmtGb,
   liveWindow,
   seededLivePoints,
   throughputEmptyTitle,
@@ -45,18 +27,18 @@ import {
   LIVE_POLL_MS,
   LIVE_SEED_REFRESH_MS,
   advanceLive,
-  percentOf,
-  ratio,
   type LiveSeriesState,
 } from "../lib/liveSeries";
+import { liveBoxStats, sinceRestart } from "../lib/liveStats";
 import { ramBreakdown } from "../lib/ramBreakdown";
-import { formatUsage } from "../lib/requestKinds";
+import { throughputLiveStats } from "../lib/throughputStats";
 import type { RangePreset } from "../lib/timeRange";
 import { useLiveRange } from "../lib/useLiveRange";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
-const UNAVAILABLE = "Unavailable";
+/** Width of one live busy / throughput bucket, seconds. */
+const BUCKET_S = 10;
 const PRESETS = LIVE_RANGES.filter((r): r is RangePreset => r !== "live");
 const LIVE_OPTION = { value: "live", label: "Live" };
 
@@ -181,18 +163,6 @@ export function LivePage() {
   const tps = throughputStats(snapshot.throughput);
   const throughputEmpty = throughputEmptyTitle(snapshot.throughput);
   const ram = host ? ramBreakdown(host) : null;
-  const cacheRate = inf
-    ? ratio(
-        inf.cacheHitsTotal,
-        inf.cacheHitsTotal !== null && inf.cacheMissesTotal !== null
-          ? inf.cacheHitsTotal + inf.cacheMissesTotal
-          : null,
-      )
-    : null;
-  const draftRate = inf
-    ? ratio(inf.draftAcceptedTotal, inf.draftTokensTotal)
-    : null;
-  const last = snapshot.lastRequest;
 
   return (
     <div className="space-y-6">
@@ -216,191 +186,54 @@ export function LivePage() {
         </div>
       </div>
 
-      {/* [fork] W24: what is running and queued, and each backend's state. */}
+      {/* [fork] W26: each value is shown once. Current state first, then the
+          request log's charts, then the inference server's and the box's. */}
+      <LiveBackendsCard
+        backends={snapshot.backends}
+        models={snapshot.models}
+        bucketS={BUCKET_S}
+      />
       <LiveInFlightCard entries={snapshot.inFlight} />
-      <LiveBackendsCard backends={snapshot.backends} />
-
-      <LiveModelsCard models={snapshot.models} domain={domain} bucketS={10} />
-
-      <Card
-        title="Aggregate throughput"
-        subtitle={
-          throughputEmpty === null
-            ? "From finished requests · 10 s buckets · current = last 1 min avg"
-            : undefined
-        }
-        actions={
-          throughputEmpty === null ? (
-            <div className="flex gap-6">
-              <ThroughputStat
-                label="Decode"
-                color={DECODE_COLOR}
-                value={tps.decodeNow}
-                peak={tps.decodePeak}
-              />
-              <ThroughputStat
-                label="Prefill"
-                color={PREFILL_COLOR}
-                value={tps.prefillNow}
-                peak={tps.prefillPeak}
-              />
-            </div>
-          ) : undefined
-        }
-      >
-        {throughputEmpty === null ? (
-          <LiveThroughputChart
-            data={throughputPoints(snapshot.throughput)}
-            domain={domain}
-            bands={busyBands(
-              snapshot.models,
-              snapshot.inFlight,
-              10,
-              snapshot.at,
-            )}
-          />
-        ) : (
-          <EmptyState title={throughputEmpty} />
-        )}
-      </Card>
-
-      {/* [fork] W22: these read one inference server's own counters, not the box. */}
-      {inf && (
-        <p className="-mb-3 text-xs text-gray-500">
-          From {inf.binding} counters
-        </p>
-      )}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard
-          label="Active requests"
-          value={
-            inf ? `${inf.inFlight ?? "—"} / ${inf.slots ?? "—"}` : UNAVAILABLE
-          }
-          hint={
-            inf
-              ? `${inf.queued ?? "—"} queued · longest wait ${fmtMs(inf.longestWaitS === null ? null : inf.longestWaitS * 1000)}`
-              : undefined
-          }
-          tone={inf?.queued ? "red" : "default"}
-        />
-        <StatCard
-          label="KV pool"
-          value={
-            inf?.kvUsageRatio != null ? pct(inf.kvUsageRatio) : UNAVAILABLE
-          }
-          hint={
-            inf
-              ? `${fmtTokens(inf.kvReservedTokens)} reserved of ${fmtTokens(inf.kvPoolPositions)}`
-              : undefined
-          }
-        />
-        <StatCard
-          label="Prompt cache hits"
-          value={cacheRate !== null ? pct(cacheRate) : UNAVAILABLE}
-          hint={
-            inf
-              ? `${fmtTokens(inf.cacheTokensSavedTotal)} tokens saved`
-              : undefined
-          }
-          tone={cacheRate !== null && cacheRate >= 0.8 ? "green" : "default"}
-        />
-        <StatCard
-          label="Draft acceptance"
-          value={draftRate !== null ? pct(draftRate) : UNAVAILABLE}
-          hint={
-            inf ? `${fmtCount(inf.draftTokensTotal)} drafted tokens` : undefined
-          }
-        />
-      </div>
-
-      <LiveTrendCards data={livePoints} domain={domain} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card title="System vitals" subtitle={host ? undefined : UNAVAILABLE}>
-          {host ? (
-            <div className="space-y-5 p-5">
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                <LiveGauge label="CPU" percent={now?.cpuPercent ?? null} />
-                <LiveGauge
-                  label="RAM"
-                  percent={ram?.inUsePercent ?? null}
-                  hint={`${fmtGb(ram?.inUseBytes ?? null)} of ${fmtGb(host.memTotalBytes)}`}
-                />
-                <LiveGauge label="GPU" percent={host.gpuBusyPercent} />
-                <LiveGauge
-                  label="GPU memory"
-                  percent={percentOf(
-                    host.gpuMemUsedBytes,
-                    host.gpuMemTotalBytes,
-                  )}
-                  hint={`${fmtGb(host.gpuMemUsedBytes)} · part of RAM`}
-                />
-              </div>
-              {ram && <RamBreakdownBar ram={ram} />}
-            </div>
-          ) : (
-            <EmptyState title="Host metrics unavailable" />
+        <LiveBusyCard models={snapshot.models} domain={domain} />
+        <LiveThroughputCard
+          subtitle="All backends · from finished requests · 10 s buckets"
+          stats={throughputLiveStats(
+            { value: tps.decodeNow, peak: tps.decodePeak },
+            { value: tps.prefillNow, peak: tps.prefillPeak },
+            "1 min avg",
           )}
-        </Card>
-
-        <Card
-          title="Temperatures and power"
-          subtitle={
-            host
-              ? `CPU ${fmtC(host.cpuTempC)} · GPU ${fmtC(host.gpuTempC)} · SSD ${fmtC(host.ssdTempC)} · APU ${fmtW(host.gpuPowerW)} · Wall ${fmtW(host.wallPowerW)}`
-              : UNAVAILABLE
+          data={throughputPoints(snapshot.throughput)}
+          domain={domain}
+          bands={busyBands(
+            snapshot.models,
+            snapshot.inFlight,
+            BUCKET_S,
+            snapshot.at,
+          )}
+          empty={
+            throughputEmpty === null ? undefined : (
+              <EmptyState title={throughputEmpty} />
+            )
           }
-        >
-          {host ? (
-            <LiveTempChart data={livePoints} domain={domain} />
-          ) : (
-            <EmptyState title="Host metrics unavailable" />
-          )}
-        </Card>
+        />
       </div>
 
-      {/* [fork] W17: last request shown by its kind unit */}
-      <Card
-        title="Last request"
-        subtitle={
-          last
-            ? `${last.kind_label} · ${last.model} · ${fmtDateTime(last.timestamp).full}`
-            : undefined
-        }
-      >
-        {last ? (
-          last.kind_unit === "tokens" ? (
-            <div className="grid grid-cols-2 gap-4 p-5 sm:grid-cols-4">
-              <StatCard
-                label="Decode"
-                value={fmtTps(rowDecodeTps(last.tokens_output, last.decode_ms))}
-              />
-              <StatCard label="TTFT" value={fmtMs(last.ttft_ms)} />
-              <StatCard
-                label="Prompt tokens"
-                value={fmtTokens(last.tokens_input)}
-              />
-              <StatCard
-                label="Completion tokens"
-                value={fmtTokens(last.tokens_output)}
-              />
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-4 p-5 sm:grid-cols-4">
-              <StatCard label="Kind" value={last.kind_label} />
-              <StatCard label="Duration" value={fmtMs(last.latency_ms)} />
-              {last.kind_unit === "images" && (
-                <StatCard
-                  label="Images"
-                  value={formatUsage("images", { units: last.units })}
-                />
-              )}
-            </div>
-          )
-        ) : (
-          <EmptyState title="No requests yet" />
-        )}
-      </Card>
+      <LiveTrendCards
+        data={livePoints}
+        domain={domain}
+        stats={liveBoxStats(inf, host, now, livePoints)}
+        server={inf?.binding ?? null}
+        serverNote={inf ? undefined : "Server metrics unavailable"}
+        totals={sinceRestart(inf)}
+        hostNote={host ? undefined : "Host metrics unavailable"}
+        usageFooter={ram && <RamBreakdownBar ram={ram} />}
+      />
+
+      {snapshot.lastRequest && (
+        <LiveLastRequest request={snapshot.lastRequest} />
+      )}
     </div>
   );
 }

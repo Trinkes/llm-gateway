@@ -6,8 +6,8 @@ describe("TEMP_LINES", () => {
   it("puts APU and wall watts on the right axis", () => {
     const watts = TEMP_LINES.filter((l) => l.axis === "right");
     expect(watts.map((l) => [l.key, l.name])).toEqual([
-      ["gpuPowerW", "APU W"],
-      ["wallPowerW", "Wall W"],
+      ["gpuPowerW", "APU"],
+      ["wallPowerW", "Wall"],
     ]);
   });
 });

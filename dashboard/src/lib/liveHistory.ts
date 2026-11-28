@@ -113,6 +113,7 @@ export interface RangeSummary {
   peakPrefillTps: number | null;
   peakActiveRequests: number | null;
   peakQueued: number | null;
+  peakLongestWaitS: number | null;
   avgKvPct: number | null;
   peakKvPct: number | null;
   avgCacheHitPct: number | null;
@@ -127,6 +128,8 @@ export interface RangeSummary {
   peakRamPct: number | null;
   peakCpuTempC: number | null;
   peakGpuTempC: number | null;
+  peakSsdTempC: number | null;
+  peakApuW: number | null;
   /** [fork] W14: highest wall-meter watts (bucket max when stored). */
   peakWallW: number | null;
 }
@@ -191,6 +194,7 @@ export function summarize(h: LiveHistory): RangeSummary {
     ),
     peakActiveRequests: peakOf(inf, "in_flight"),
     peakQueued: peakOf(inf, "queued"),
+    peakLongestWaitS: peakOf(inf, "longest_wait_s"),
     avgKvPct: pct(avgOf(inf, "kv_usage_ratio")),
     peakKvPct: pct(peakOf(inf, "kv_usage_ratio")),
     avgCacheHitPct: pct(avgOf(inf, "cache_hit_ratio")),
@@ -207,6 +211,8 @@ export function summarize(h: LiveHistory): RangeSummary {
     peakRamPct: peakShareOf(host, "mem_in_use_bytes", "mem_total_bytes"),
     peakCpuTempC: peakOf(host, "cpu_temp_c"),
     peakGpuTempC: peakOf(host, "gpu_temp_c"),
+    peakSsdTempC: peakOf(host, "ssd_temp_c"),
+    peakApuW: peakOf(host, "gpu_power_w"),
     peakWallW: peakOf(host, "wall_power_w"),
   };
 }

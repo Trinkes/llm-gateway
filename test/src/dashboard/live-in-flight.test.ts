@@ -76,10 +76,10 @@ describe("fmtElapsed", () => {
 describe("inFlightState and inFlightCounts", () => {
   it("names the queue position and counts states", () => {
     const queued = entry({ state: "queued", position: 2 });
-    expect(inFlightState(entry())).toBe("Running");
+    expect(inFlightState(entry())).toBe("In progress");
     expect(inFlightState(queued)).toBe("Queued #2");
     expect(inFlightCounts([entry(), queued, queued])).toEqual({
-      running: 1,
+      inProgress: 1,
       queued: 2,
     });
   });
@@ -90,11 +90,11 @@ describe("backendActivity and backendHealth", () => {
     expect(backendActivity(backend())).toEqual({ tone: "gray", text: "Idle" });
     expect(backendActivity(backend({ activity: "busy", running: 1 }))).toEqual({
       tone: "blue",
-      text: "1 running",
+      text: "1 in progress",
     });
     expect(
       backendActivity(backend({ activity: "queued", running: 1, queued: 2 })),
-    ).toEqual({ tone: "amber", text: "1 running · 2 queued" });
+    ).toEqual({ tone: "amber", text: "1 in progress · 2 in image queue" });
     expect(backendHealth(backend({ health: "ok" })).tone).toBe("green");
     expect(backendHealth(backend({ health: "down" })).text).toBe("Down");
     expect(backendHealth(backend()).text).toBe("Not checked");

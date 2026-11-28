@@ -264,6 +264,8 @@ export interface HostSnapshot {
   gpuPowerW: number | null;
   /** [fork] W14: wall-meter watts; null when the plug reading is missing or stale. */
   wallPowerW: number | null;
+  /** [fork] W26: seconds since the plug was read; null without a reading. */
+  wallAgeS: number | null;
 }
 
 export interface LiveSnapshot {

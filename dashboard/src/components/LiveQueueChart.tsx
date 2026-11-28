@@ -1,20 +1,9 @@
 // [fork] Requests being processed, requests waiting for a slot and how long
 // the oldest one has waited, over time.
 import { fmtMs } from "../lib/format";
+import { REQUEST_LINES } from "../lib/liveBoxLines";
 import type { LivePoint } from "../lib/liveSeries";
-import { LiveLineChart, type ChartLine } from "./LiveLineChart";
-
-const LINES: ChartLine<LivePoint>[] = [
-  { key: "activeRequests", name: "Active", color: "#3b82f6" },
-  { key: "queued", name: "Queued", color: "#ef4444" },
-  {
-    key: "longestWaitS",
-    name: "Longest wait",
-    color: "#f59e0b",
-    axis: "right",
-    dashed: true,
-  },
-];
+import { LiveLineChart } from "./LiveLineChart";
 
 /** Axis tick; one decimal below 10 s so sub-second waits don't repeat "0 s". */
 function secondsTick(v: number): string {
@@ -33,7 +22,7 @@ export function LiveQueueChart({
     <LiveLineChart
       data={data}
       domain={domain}
-      lines={LINES}
+      lines={REQUEST_LINES}
       left={{
         allowDecimals: false,
         tick: (v) => String(Math.round(v)),

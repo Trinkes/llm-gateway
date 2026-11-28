@@ -346,6 +346,40 @@ describe("summarize", () => {
     expect(s.peakWallW).toBe(195);
   });
 
+  it("peaks of wait, SSD and APU use the bucket max when stored", () => {
+    const s = summarize(
+      history({
+        inference: {
+          binding: "i",
+          points: [
+            {
+              ts: 1000,
+              ok: 1,
+              samples: 60,
+              avg: inf({ longest_wait_s: 2 }),
+              max: { longest_wait_s: 45 },
+            },
+          ],
+        },
+        host: {
+          binding: "h",
+          points: [
+            {
+              ts: 1000,
+              ok: 1,
+              samples: null,
+              avg: host({ ssd_temp_c: 41, gpu_power_w: 60 }),
+              max: { gpu_power_w: 120 },
+            },
+          ],
+        },
+      }),
+    );
+    expect(s.peakLongestWaitS).toBe(45);
+    expect(s.peakSsdTempC).toBe(41);
+    expect(s.peakApuW).toBe(120);
+  });
+
   it("peak memory shares use max in-use over avg total, per bucket", () => {
     const s = summarize(
       history({

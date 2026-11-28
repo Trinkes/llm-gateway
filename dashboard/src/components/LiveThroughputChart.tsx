@@ -9,20 +9,17 @@ import {
   type ThroughputChartPoint,
 } from "../lib/liveChart";
 import { bandLegend, type BusyBand } from "../lib/liveInFlight";
+import { DECODE_COLOR, PREFILL_COLOR } from "../lib/throughputStats";
 import {
   Area,
   AreaChart,
   CartesianGrid,
-  Legend,
   ReferenceArea,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
-
-export const DECODE_COLOR = "#f59e0b";
-export const PREFILL_COLOR = "#3b82f6";
 
 export function LiveThroughputChart({
   data,
@@ -68,7 +65,6 @@ export function LiveThroughputChart({
             formatter={(v) => fmtTps(Number(v))}
             labelFormatter={(t) => new Date(Number(t)).toLocaleString()}
           />
-          <Legend wrapperStyle={{ fontSize: 12 }} />
           {bands.map((b) => (
             <ReferenceArea
               key={`${b.key}-${b.from}`}

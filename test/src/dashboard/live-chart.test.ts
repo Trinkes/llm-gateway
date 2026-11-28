@@ -7,7 +7,6 @@ import {
   fmtW,
   fmtPctTick,
   fmtGb,
-  fmtPctValue,
   hasStoredSamples,
   isLiveRange,
   liveWindow,
@@ -260,8 +259,6 @@ describe("value formatters", () => {
     expect(fmtC(null)).toBe("—");
     expect(fmtW(178.6)).toBe("179 W");
     expect(fmtW(null)).toBe("—");
-    expect(fmtPctValue(42.4)).toBe("42%");
-    expect(fmtPctValue(null)).toBe("Unavailable");
   });
 });
 
