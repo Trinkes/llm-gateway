@@ -6,6 +6,7 @@
 import { imageOutputTokens } from "../metrics/image-tokens";
 import { imageCount } from "../metrics/request-kinds";
 import { transcriptionUsage } from "../metrics/transcription-usage";
+import { imagePromptError } from "./image-prompt";
 import { imageSizeError } from "./image-size";
 import {
   invalid,
@@ -106,7 +107,10 @@ const IMAGE_EDITS: VpcRouteSpec = {
     if (repeated) return repeated;
     const rawModel = text(form.get("model"));
     if (!rawModel) return invalid("model is required");
-    if (!text(form.get("prompt"))) return invalid("prompt is required");
+    const prompt = text(form.get("prompt"));
+    if (!prompt) return invalid("prompt is required");
+    const promptError = imagePromptError(prompt);
+    if (promptError) return invalid(promptError);
     const images = [...form.getAll("image"), ...form.getAll("image[]")];
     if (!images.some(isFile)) return invalid("image is required");
     const size = form.get("size") ?? undefined;
