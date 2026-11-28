@@ -86,8 +86,8 @@ export function ApiKeysPage() {
     mutationFn: ({ id, archived }: { id: string; archived: boolean }) =>
       apiSend("POST", `/api/keys/${id}/${archived ? "archive" : "unarchive"}`),
     onMutate: () => setError(null),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["keys"] }),
     onError: (err) => setError((err as Error).message),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["keys"] }),
   });
 
   const rotate = useMutation({
@@ -96,17 +96,17 @@ export function ApiKeysPage() {
         "POST",
         `/api/keys/${id}/rotate`,
       ),
-    onSuccess: (data) => {
+    onSuccess: (data) =>
       setCreated({
         id: data.id,
         key: data.key,
         name: "rotated key",
         endpoint: data.endpoint,
-      });
-      // Rotating a revoked key makes it active again.
-      qc.invalidateQueries({ queryKey: ["keys"] });
-    },
+      }),
     onError: (err) => setError((err as Error).message),
+    // Success can reactivate a key; a 409 means it was archived elsewhere.
+    // Either way it changes view.
+    onSettled: () => qc.invalidateQueries({ queryKey: ["keys"] }),
   });
 
   if (keys.isLoading) return <Spinner label="Loading keys…" />;
@@ -332,7 +332,11 @@ export function ApiKeysPage() {
             setEditingKey(null);
             qc.invalidateQueries({ queryKey: ["keys"] });
           }}
-          onError={setError}
+          onError={(message) => {
+            setError(message);
+            // The key may have been archived since the list loaded.
+            qc.invalidateQueries({ queryKey: ["keys"] });
+          }}
         />
       )}
 
