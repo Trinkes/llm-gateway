@@ -1,35 +1,26 @@
 // [fork] W31: the queue pages' shared queries and writes.
+import { apiGet, type QueueLiveResponse, type SchedulerState } from "./api";
 import {
-  apiGet,
-  apiSend,
-  type PutQueueResponse,
-  type QueueLiveResponse,
-  type QueuesResponse,
-  type SchedulerState,
-} from "./api";
+  isWritingQueue,
+  QUEUES_QUERY,
+  removeQueueOptions,
+  saveQueueOptions,
+  startQueueWrite,
+  type QueueSave,
+  type QueueTarget,
+} from "./queueWrites";
 import {
-  queueApiPath,
-  queueInputToSave,
-  withoutQueue,
-  withSavedQueue,
-  type QueueForm,
-} from "./queues";
-import {
+  notifyManager,
   useMutation,
   useQuery,
   useQueryClient,
-  type QueryClient,
 } from "@tanstack/react-query";
+import { useCallback, useSyncExternalStore } from "react";
 
 const POLL_MS = 2000;
 
-const QUEUES = {
-  queryKey: ["queues"],
-  queryFn: () => apiGet<QueuesResponse>("/api/queues"),
-};
-
 export function useQueues() {
-  return useQuery(QUEUES);
+  return useQuery(QUEUES_QUERY);
 }
 
 export interface QueueLive {
@@ -60,51 +51,34 @@ export function useQueueLive(): QueueLive {
   };
 }
 
-/** Show a write at once, then read the queues again. */
-async function updateQueues(
-  qc: QueryClient,
-  update: (data: QueuesResponse) => QueuesResponse,
-): Promise<void> {
-  // A read that started before the write would bring the old queues back.
-  await qc.cancelQueries(QUEUES);
-  qc.setQueryData<QueuesResponse>(
-    QUEUES.queryKey,
-    (data) => data && update(data),
+/** Whether this queue is being saved or removed, from any page. */
+export function useQueueWriting(binding: string, kind: string): boolean {
+  const qc = useQueryClient();
+  const subscribe = useCallback(
+    (onChange: () => void) =>
+      qc.getMutationCache().subscribe(notifyManager.batchCalls(onChange)),
+    [qc],
   );
-  void qc.invalidateQueries(QUEUES);
+  // Not useIsMutating: it keeps its old result when the queue changes.
+  return useSyncExternalStore(subscribe, () =>
+    isWritingQueue(qc, { binding, kind }),
+  );
 }
 
-export interface QueueSave {
-  binding: string;
-  kind: string;
-  /** Only the fields the user changed. */
-  edits: Partial<QueueForm>;
-  isNew: boolean;
-}
-
+/** `start` sends nothing and returns false during another write to the queue. */
 export function useSaveQueue() {
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ binding, kind, edits, isNew }: QueueSave) => {
-      const latest = await qc.fetchQuery({ ...QUEUES, staleTime: 0 });
-      return apiSend<PutQueueResponse>(
-        "PUT",
-        queueApiPath(binding, kind),
-        queueInputToSave(latest, binding, kind, edits, isNew),
-      );
-    },
-    onSuccess: ({ queue }) =>
-      updateQueues(qc, (data) => withSavedQueue(data, queue)),
-  });
+  const save = useMutation(saveQueueOptions(qc));
+  const start = (write: QueueSave, onSuccess: () => void): boolean =>
+    startQueueWrite(qc, write, (w) => save.mutate(w, { onSuccess }));
+  return { ...save, start };
 }
 
-export function useRemoveQueue(binding: string, kind: string) {
+/** `start` sends nothing and returns false during another write to the queue. */
+export function useRemoveQueue() {
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => apiSend("DELETE", queueApiPath(binding, kind)),
-    onSuccess: () =>
-      updateQueues(qc, (data) => withoutQueue(data, binding, kind)),
-    // Someone else may have removed it already.
-    onError: () => void qc.invalidateQueries(QUEUES),
-  });
+  const remove = useMutation(removeQueueOptions(qc));
+  const start = (target: QueueTarget, onSuccess: () => void): boolean =>
+    startQueueWrite(qc, target, (t) => remove.mutate(t, { onSuccess }));
+  return { ...remove, start };
 }

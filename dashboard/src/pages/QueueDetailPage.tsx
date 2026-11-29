@@ -24,7 +24,7 @@ import {
   queueAvailability,
   queuePath,
 } from "../lib/queues";
-import { useQueues, useRemoveQueue } from "../lib/useQueues";
+import { useQueues, useQueueWriting, useRemoveQueue } from "../lib/useQueues";
 import { isAdminRole, useSelfRole } from "../lib/useSelfRole";
 import { ArrowLeft } from "lucide-react";
 import { useState } from "react";
@@ -78,7 +78,8 @@ function SettingsBody({
 function QueueDetail({ binding, kind }: { binding: string; kind: string }) {
   const canEdit = isAdminRole(useSelfRole());
   const queues = useQueues();
-  const remove = useRemoveQueue(binding, kind);
+  const remove = useRemoveQueue();
+  const writing = useQueueWriting(binding, kind);
   const [confirming, setConfirming] = useState(false);
   // A new key for the form, so old edits are not offered for a removed queue.
   const [removals, setRemovals] = useState(0);
@@ -123,6 +124,7 @@ function QueueDetail({ binding, kind }: { binding: string; kind: string }) {
           <Button
             variant="danger"
             loading={remove.isPending}
+            disabled={writing}
             onClick={() => {
               remove.reset();
               setConfirming(true);
@@ -182,13 +184,14 @@ function QueueDetail({ binding, kind }: { binding: string; kind: string }) {
         open={confirming}
         onClose={() => setConfirming(false)}
         onConfirm={() => {
-          setConfirming(false);
-          remove.mutate(undefined, {
-            onSuccess: () => setRemovals((n) => n + 1),
-          });
+          const started = remove.start({ binding, kind }, () =>
+            setRemovals((n) => n + 1),
+          );
+          if (started) setConfirming(false);
         }}
         title="Remove queue"
         confirmLabel="Remove"
+        confirmDisabled={writing}
         tone="danger"
         message={
           <p>

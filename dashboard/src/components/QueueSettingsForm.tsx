@@ -11,7 +11,7 @@ import {
   toQueueForm,
   type QueueForm,
 } from "../lib/queues";
-import { useSaveQueue } from "../lib/useQueues";
+import { useQueueWriting, useSaveQueue } from "../lib/useQueues";
 import { Button, Input, Label } from "./ui";
 import { useId, useState, type FormEvent } from "react";
 
@@ -80,6 +80,7 @@ export function QueueSettingsForm({
   const id = useId();
   const [edits, setEdits] = useState<Partial<QueueForm>>({});
   const save = useSaveQueue();
+  const writing = useQueueWriting(binding, kind);
   const base = toQueueForm(saved);
   const form = { ...base, ...edits };
   const unchanged = Object.keys(edits).length === 0;
@@ -87,15 +88,10 @@ export function QueueSettingsForm({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (save.isPending) return;
-    save.mutate(
-      { binding, kind, edits, isNew: saved === null },
-      {
-        onSuccess: () => {
-          setEdits({});
-          onSaved?.();
-        },
-      },
-    );
+    save.start({ binding, kind, edits, isNew: saved === null }, () => {
+      setEdits({});
+      onSaved?.();
+    });
   };
 
   return (
@@ -138,7 +134,7 @@ export function QueueSettingsForm({
             Cancel
           </Button>
         )}
-        <Button type="submit" loading={save.isPending}>
+        <Button type="submit" loading={save.isPending} disabled={writing}>
           {saved ? "Save" : "Add queue"}
         </Button>
       </div>

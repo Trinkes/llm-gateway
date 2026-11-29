@@ -446,6 +446,7 @@ export function ConfirmModal({
   cancelLabel = "Cancel",
   tone = "danger",
   loading = false,
+  confirmDisabled = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -456,6 +457,8 @@ export function ConfirmModal({
   cancelLabel?: string;
   tone?: "danger" | "warning" | "primary";
   loading?: boolean;
+  /** [fork] W31: blocks only the confirm button. */
+  confirmDisabled?: boolean;
 }) {
   if (!open) return null;
 
@@ -473,6 +476,7 @@ export function ConfirmModal({
             variant={tone === "danger" ? "danger" : "primary"}
             onClick={onConfirm}
             loading={loading}
+            disabled={confirmDisabled}
           >
             {confirmLabel}
           </Button>
