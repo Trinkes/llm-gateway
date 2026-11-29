@@ -8,7 +8,7 @@ export interface UpstreamFetcher {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
 }
 
-// [fork] W1: Worker binding names (e.g. HALOGEN). Allowlisting happens at
+// [fork] W1: Worker binding names (e.g. LLMBOX). Allowlisting happens at
 // request time against VPC_BINDINGS; this only checks the shape.
 export const VPC_BINDING_RE = /^[A-Z][A-Z0-9_]*$/;
 
