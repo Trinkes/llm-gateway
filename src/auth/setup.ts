@@ -80,7 +80,9 @@ export function buildAuthEmailCallbacks(ctx: AuthEmailContext) {
 
 export type AppAuth = ReturnType<typeof createAuth>;
 
-const authCache = new WeakMap<Env, Map<string, Promise<AppAuth>>>();
+// [fork] W33: finished instances only; never share a pending promise between
+// requests (see bootstrap/secrets.ts).
+const authCache = new WeakMap<Env, Map<string, AppAuth>>();
 /** Bound per-isolate cache entries so untrusted origins can't grow it forever. */
 const AUTH_CACHE_MAX_KEYS = 16;
 
@@ -95,7 +97,10 @@ const AUTH_CACHE_MAX_KEYS = 16;
  * sign-in, email links, and cookies work out of the box on whatever domain
  * Cloudflare assigns, without any configuration.
  */
-export function getAuthFor(env: Env, requestOrigin?: string): Promise<AppAuth> {
+export async function getAuthFor(
+  env: Env,
+  requestOrigin?: string,
+): Promise<AppAuth> {
   const baseUrl =
     normalizeConfiguredUrl(env.BASE_URL) ??
     requestOrigin ??
@@ -117,16 +122,19 @@ export function getAuthFor(env: Env, requestOrigin?: string): Promise<AppAuth> {
     authCache.set(env, byKey);
   }
   const cacheKey = `${baseUrl}|${dashboardUrl}|${requestOrigin ?? ""}`;
-  let cached = byKey.get(cacheKey);
-  if (!cached) {
-    if (byKey.size >= AUTH_CACHE_MAX_KEYS && !byKey.has(cacheKey)) {
-      const oldest = byKey.keys().next().value;
-      if (oldest !== undefined) byKey.delete(oldest);
-    }
-    cached = buildAuth(env, { baseUrl, trusted });
-    byKey.set(cacheKey, cached);
+  const cached = byKey.get(cacheKey);
+  if (cached) return cached;
+
+  const auth = await buildAuth(env, { baseUrl, trusted });
+  // Better Auth starts initialising when created, and its handler awaits that
+  // same promise: wait for it before other requests can use this instance.
+  await auth.$context;
+  if (byKey.size >= AUTH_CACHE_MAX_KEYS && !byKey.has(cacheKey)) {
+    const oldest = byKey.keys().next().value;
+    if (oldest !== undefined) byKey.delete(oldest);
   }
-  return cached;
+  byKey.set(cacheKey, auth);
+  return auth;
 }
 
 async function buildAuth(

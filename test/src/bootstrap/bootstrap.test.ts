@@ -93,6 +93,34 @@ describe("bootstrap admin", () => {
     expect(await ensureInitialAdmin(env)).toBe(false);
   });
 
+  it("seeds one admin when several first requests race", async () => {
+    const seeded = await Promise.all([
+      ensureInitialAdmin(env),
+      ensureInitialAdmin(env),
+      ensureInitialAdmin(env),
+    ]);
+    expect(seeded.filter(Boolean)).toHaveLength(1);
+    for (const table of ["users", "organizations", "members", "accounts"]) {
+      const row = await env.DB.prepare(
+        `SELECT COUNT(*) AS n FROM ${table}`,
+      ).first<{ n: number }>();
+      expect(row?.n).toBe(1);
+    }
+  });
+
+  it("still fails when seeding fails for another reason", async () => {
+    const failing = {
+      ...env,
+      DB: {
+        prepare: (sql: string) => env.DB.prepare(sql),
+        batch: async () => {
+          throw new Error("D1 down");
+        },
+      },
+    } as unknown as Env;
+    await expect(ensureInitialAdmin(failing)).rejects.toThrow("D1 down");
+  });
+
   it("reports status + default credentials while must-change is set", async () => {
     await ensureInitialAdmin(env);
     const status = await bootstrapStatus(env);
