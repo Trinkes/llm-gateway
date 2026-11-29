@@ -97,7 +97,7 @@ export function QueueSettingsForm({
   return (
     <form onSubmit={submit} className="space-y-4">
       <fieldset
-        disabled={save.isPending}
+        disabled={save.isPending || writing}
         className="grid min-w-0 grid-cols-1 items-end gap-4 sm:grid-cols-2"
       >
         {QUEUE_FIELDS.map((f) => (
