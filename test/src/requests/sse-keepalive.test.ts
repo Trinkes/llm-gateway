@@ -20,6 +20,7 @@ describe("sseWithKeepalive", () => {
   afterEach(() => {
     const timersLeft = vi.getTimerCount();
     vi.useRealTimers();
+    vi.restoreAllMocks();
     expect(timersLeft).toBe(0);
   });
 
@@ -87,11 +88,13 @@ describe("sseWithKeepalive", () => {
     });
 
     it("rejects as the reply does", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
       const response = start();
       const error = new Error("tunnel down");
       rejectReply(error);
 
       await expect(response).rejects.toBe(error);
+      expect(logged).not.toHaveBeenCalled(); // app.onError logs it.
     });
   });
 
@@ -189,16 +192,30 @@ describe("sseWithKeepalive", () => {
     it.each([
       ["an Error", new Error("tunnel down")],
       ["another value", "tunnel down"],
-    ])("if the reply rejects with %s", async (_, error) => {
-      expect(await eventAfter(() => rejectReply(error))).toEqual({
-        error: {
-          message: "tunnel down",
-          type: "upstream_error",
-          param: null,
-          code: "upstream_error",
-        },
-      });
-    });
+    ])(
+      "if the reply rejects with %s, which is only logged",
+      async (_, error) => {
+        const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+        const text = (await startSlow()).text();
+        rejectReply(error);
+
+        const sent = await text;
+        expect(sent).not.toContain("tunnel down");
+        expect(sent).toBe(
+          KEEPALIVE +
+            `data: ${JSON.stringify({
+              error: {
+                message: "Upstream request failed",
+                type: "upstream_error",
+                param: null,
+                code: "upstream_error",
+              },
+            })}\n\n`,
+        );
+        expect(logged.mock.calls).toEqual([[error]]);
+        await Promise.all(pending);
+      },
+    );
   });
 
   it("fails if the reply's body does", async () => {
@@ -240,11 +257,13 @@ describe("sseWithKeepalive", () => {
     );
 
     it("before a reply that then fails, leaves nothing behind", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
       const response = await startSlow();
       await response.body!.cancel();
       rejectReply(new Error("aborted"));
 
       await Promise.all(pending);
+      expect(logged).not.toHaveBeenCalled();
       expect(onCancel).toHaveBeenCalledTimes(1);
     });
 

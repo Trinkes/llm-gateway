@@ -41,12 +41,14 @@ function keepaliveResponse(
 
   /** What follows the keepalives; undefined if nothing does. Never rejects. */
   const openReply = async () => {
-    const response = await reply.catch((err: unknown) =>
-      Response.json(
-        { error: upstreamError(err instanceof Error ? err.message : `${err}`) },
+    const response = await reply.catch((err: unknown) => {
+      // As app.onError: logged, never shown. After a cancel, it is the abort's.
+      if (!cancelled) console.error(err);
+      return Response.json(
+        { error: upstreamError("Upstream request failed") },
         { status: 502 },
-      ),
-    );
+      );
+    });
     settled = true;
     clearInterval(interval);
     const { body } = response.ok

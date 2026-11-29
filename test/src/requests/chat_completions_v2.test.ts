@@ -733,28 +733,50 @@ describe("chatCompletionsV2 with a queue", () => {
       },
     );
 
+    it("after the 200 with an error reply, sends its error event", async () => {
+      const scheduler = fakeScheduler(() => answerAfter(16_000, "granted"));
+      const text = (await startSlow(scheduler, boom)).text();
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      const error = {
+        message: "Upstream error (500): boom",
+        type: "invalid_request_error",
+        param: null,
+        code: "upstream_error",
+      };
+      expect(await text).toBe(
+        KEEPALIVE + `data: ${JSON.stringify({ error })}\n\n`,
+      );
+      scheduler.expectEndings({ release: 1 });
+      await expectOneRow({ statusCode: 500, errorMessage: error.message });
+    });
+
     it.each([
-      [
-        "an error reply",
-        boom,
-        "Upstream error (500): boom",
-        "invalid_request_error",
-        "Upstream error (500): boom",
-      ],
-      ["a network error", down, "tunnel down", "upstream_error", "tunnel down"],
+      ["an Error", new Error("tunnel down")],
+      ["another value", "tunnel down"],
     ])(
-      "after the 200 with %s, sends one error event",
-      async (_, fetch, message, type, errorMessage) => {
+      "after the 200 by throwing %s, only tells the client that it failed",
+      async (_, thrown) => {
+        const logged = vi.spyOn(console, "error").mockImplementation(() => {});
         const scheduler = fakeScheduler(() => answerAfter(16_000, "granted"));
-        const text = (await startSlow(scheduler, fetch)).text();
+        const text = (
+          await startSlow(scheduler, () => Promise.reject(thrown))
+        ).text();
         await vi.advanceTimersByTimeAsync(1_000);
 
-        const error = { message, type, param: null, code: "upstream_error" };
-        expect(await text).toBe(
-          KEEPALIVE + `data: ${JSON.stringify({ error })}\n\n`,
-        );
+        const error = {
+          message: "Upstream request failed",
+          type: "upstream_error",
+          param: null,
+          code: "upstream_error",
+        };
+        const sent = await text;
+        expect(sent).not.toContain("tunnel down");
+        expect(sent).toBe(KEEPALIVE + `data: ${JSON.stringify({ error })}\n\n`);
+        expect(logged.mock.calls).toEqual([[thrown]]);
         scheduler.expectEndings({ release: 1 });
-        await expectOneRow({ statusCode: 500, errorMessage });
+        await expectOneRow({ statusCode: 500, errorMessage: "tunnel down" });
+        expect(traces[0].upstreamResponse?.error).toBe("tunnel down");
       },
     );
 
@@ -873,6 +895,7 @@ describe("chatCompletionsV2 with a queue", () => {
     });
 
     it("before the headers but after the 200, records a 499", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
       const scheduler = fakeScheduler();
       const fetch = hangingFetch();
 
@@ -880,6 +903,7 @@ describe("chatCompletionsV2 with a queue", () => {
       await res.body!.cancel();
 
       await expectOneRow({ statusCode: 499, errorMessage: "network gone" });
+      expect(logged).not.toHaveBeenCalled(); // Its own abort is no failure.
       expect(fetch.mock.calls[0][1].signal!.aborted).toBe(true);
       scheduler.expectEndings({ abandon: 1 });
     });
