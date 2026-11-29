@@ -309,6 +309,16 @@ describe("PUT /api/providers/:provider", () => {
     expect(status).toBe(400);
   });
 
+  // [fork] W30
+  it("rejects a bad imageQuality setting", async () => {
+    const { status, body } = await putJson(
+      "/api/providers/openai",
+      JSON.stringify({ settings: { imageQuality: { low: { cost: 1 } } } }),
+    );
+    expect(status).toBe(400);
+    expect(body.error).toContain("settings.imageQuality");
+  });
+
   it("rejects an invalid JSON body", async () => {
     const { status } = await putJson("/api/providers/openai", "not-json");
     expect(status).toBe(400);

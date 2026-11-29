@@ -28,6 +28,7 @@ import {
   VPC_BINDING_RE,
   type UpstreamFetcher,
 } from "../llm/transport";
+import { validateImageQuality } from "../requests/image-quality";
 import { Hono } from "hono";
 
 const MAX_KEYS_PER_PROVIDER = 20;
@@ -180,6 +181,9 @@ function validateSettings(settings: unknown): Record<string, unknown> {
       // [fork] W18
       out[key] = validateModelAliases(value);
       continue;
+    } else if (key === "imageQuality") {
+      // [fork] W30
+      validateImageQuality(value);
     }
     out[key] = value;
   }

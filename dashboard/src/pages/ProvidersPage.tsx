@@ -564,6 +564,12 @@ function ProviderFormModal({
   const [imageEdits, setImageEdits] = useState(
     initialSettings?.imageEdits === true,
   );
+  // [fork] W30: quality → step schedule and share of the full price.
+  const [imageQualityText, setImageQualityText] = useState(
+    initialSettings?.imageQuality
+      ? JSON.stringify(initialSettings.imageQuality, null, 2)
+      : "",
+  );
   const [saveWarning, setSaveWarning] = useState<string | null>(null);
 
   const applyPreset = (preset: {
@@ -690,6 +696,10 @@ function ProviderFormModal({
           ...(transport === "vpc" ? { vpcBinding: vpcBinding.trim() } : {}),
           // [fork] W20: always sent for vpc, so unticking it persists.
           ...(isVpc ? { imageEdits } : {}),
+          // [fork] W30: a JSON parse error surfaces through the caller's catch.
+          ...(isVpc && imageQualityText.trim()
+            ? { imageQuality: JSON.parse(imageQualityText) }
+            : {}),
           // [fork] W3: a JSON parse error surfaces through the caller's catch.
           ...(injectBodyText.trim()
             ? { injectBody: JSON.parse(injectBodyText) }
@@ -1154,6 +1164,28 @@ function ProviderFormModal({
                     <p className="mt-1 text-[11px] text-gray-400">
                       Only for an image server that supports edits; requests to
                       a provider without it are refused.
+                    </p>
+                  </div>
+                )}
+                {/* [fork] W30 */}
+                {isVpc && (
+                  <div>
+                    <Label>Image quality (JSON, optional)</Label>
+                    <textarea
+                      className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 font-mono text-xs shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                      rows={3}
+                      placeholder={
+                        '{"low": {"sigmas": [1, 0.5, 0], "cost": 0.5}}'
+                      }
+                      value={imageQualityText}
+                      onChange={(e) => setImageQualityText(e.target.value)}
+                    />
+                    <p className="mt-1 text-[11px] text-gray-400">
+                      Only for sd-cpp: the step schedule each quality renders
+                      with and its share of the full price. A quality left out
+                      uses the server's schedule at the full price, so {"{}"}{" "}
+                      charges every quality the same. Empty keeps OpenAI's
+                      prices.
                     </p>
                   </div>
                 )}

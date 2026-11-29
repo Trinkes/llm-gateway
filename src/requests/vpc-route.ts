@@ -57,15 +57,19 @@ export interface VpcRouteInput {
 export interface RouteRequest {
   /** `provider/model`, or a bare model for a key with a default provider. */
   rawModel: string;
-  /** The upstream body, given the model id the upstream knows. */
-  body(upstreamModel: string): BodyInit;
+  /**
+   * The upstream body, given the model id the upstream knows and, [fork] W30,
+   * the provider's settings.
+   */
+  body(upstreamModel: string, settings: Record<string, unknown>): BodyInit;
   /** Upstream content type; null lets fetch set it (multipart). */
   contentType: string | null;
   /**
    * Output tokens to rate-limit and (when `priced`, without `replyUsage`)
-   * price the request at.
+   * price the request at. [fork] W30: a function when they depend on the
+   * provider's settings.
    */
-  tokens: number;
+  tokens: number | ((settings: Record<string, unknown>) => number);
   /** Count of the kind's unit for a successful request (request-kinds.ts). */
   units: number | null;
   /** Overrides the spec's `heartbeat` for this request (e.g. a text reply). */
@@ -200,11 +204,15 @@ export async function serveVpcRoute(
     return errorBody(400, "not_configured", (err as Error).message);
   }
 
+  const tokens =
+    typeof parsed.tokens === "function"
+      ? parsed.tokens(config.settings)
+      : parsed.tokens;
   const rate = await checkRateLimits(env, {
     organizationId,
     apiKeyId: apiKeyAuth.keyId,
     settings,
-    estimatedTokens: parsed.tokens,
+    estimatedTokens: tokens,
   });
   if (!rate.allowed) {
     return new Response(
@@ -254,7 +262,6 @@ export async function serveVpcRoute(
   // [fork] W21: what a successful request is charged, from its reply when
   // the spec reads one, else `tokens` as output tokens (images).
   const { replyUsage } = spec;
-  const { tokens } = parsed;
   const readsReply = spec.priced && replyUsage !== undefined;
   const chargedUsage = (reply: Uint8Array | undefined): TokenUsage | null => {
     if (replyUsage) return reply ? replyUsage(reply) : null;
@@ -314,7 +321,10 @@ export async function serveVpcRoute(
     once: true,
   });
   // [fork] W18: a provider's model alias reaches the upstream under its own id.
-  const sentBody = parsed.body(upstreamModelId(config.settings, model));
+  const sentBody = parsed.body(
+    upstreamModelId(config.settings, model),
+    config.settings,
+  );
   const heartbeat = parsed.heartbeat ?? spec.heartbeat;
   // [fork] W31: wait for a place first if this backend and kind have a queue.
   const queue = queueForCall(settings, config.settings, spec.kind);

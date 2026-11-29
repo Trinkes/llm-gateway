@@ -28,7 +28,7 @@ export function imageOutputTokens(params: {
 }): number {
   const pixels = sizePixels(params.size);
   const perImage = Math.ceil(
-    (pixels / BASE_PIXELS) * IMAGE_QUALITY_TOKENS[quality(params.quality)],
+    (pixels / BASE_PIXELS) * IMAGE_QUALITY_TOKENS[imageQuality(params.quality)],
   );
   return perImage * imageCount(params.n);
 }
@@ -56,7 +56,8 @@ export function parsedPixels(size: unknown): number | null {
   return Number.isFinite(pixels) && pixels > 0 ? pixels : null;
 }
 
-function quality(value: unknown): ImageQuality {
+/** The quality a request asks for; see imageOutputTokens for the defaults. */
+export function imageQuality(value: unknown): ImageQuality {
   if (value === "low" || value === "medium") return value;
   if (value === "standard") return "medium";
   return "high";
