@@ -11,6 +11,8 @@ export interface ApiKeyView {
     spendCapUsd?: number;
     ipAllowlist?: string[];
     defaultProvider?: string;
+    /** [fork] W31: absent means normal. */
+    priority?: Priority;
   };
   createdAt: number;
   expiresAt: number | null;

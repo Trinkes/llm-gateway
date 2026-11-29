@@ -1,5 +1,6 @@
 import { ExpiryField } from "../components/ExpiryField";
 import { KeyExpiryCell } from "../components/KeyExpiryCell";
+import { KeyPriorityField } from "../components/KeyPriorityField";
 import { KeyStatusBadge } from "../components/KeyStatusBadge";
 import { ProviderScopeField } from "../components/ProviderScopeField";
 import {
@@ -17,6 +18,7 @@ import {
 import { apiGet, apiSend, ApiKeyView, ProviderView } from "../lib/api";
 import { fmtDate } from "../lib/format";
 import { fromLocalInputValue, toLocalInputValue } from "../lib/keyExpiry";
+import { applyKeyPriority, keyPriority } from "../lib/keyPriority";
 import {
   applyProviderSelection,
   initialProviderSelection,
@@ -197,12 +199,21 @@ export function ApiKeysPage() {
                     className="border-b border-gray-50 last:border-0"
                   >
                     <td className="px-5 py-3 font-medium text-gray-800">
-                      <Link
-                        to={`/api-keys/${encodeURIComponent(k.id)}`}
-                        className="hover:text-indigo-700 hover:underline"
-                      >
-                        {k.name}
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          to={`/api-keys/${encodeURIComponent(k.id)}`}
+                          className="hover:text-indigo-700 hover:underline"
+                        >
+                          {k.name}
+                        </Link>
+                        {/* [fork] W31 */}
+                        {keyPriority(k.scopes) === "high" && (
+                          <Badge tone="blue">High priority</Badge>
+                        )}
+                        {keyPriority(k.scopes) === "low" && (
+                          <Badge>Low priority</Badge>
+                        )}
+                      </div>
                     </td>
                     <td className="px-5 py-3 font-mono text-xs text-gray-500">
                       {k.keyPrefix}…
@@ -421,6 +432,7 @@ function EditKeyModal({
   const [providerSelection, setProviderSelection] = useState(
     initialProviderSelection(apiKey.scopes),
   );
+  const [priority, setPriority] = useState(keyPriority(apiKey.scopes)); // [fork] W31
   const [status, setStatus] = useState(apiKey.status);
   const initialExpiry = toLocalInputValue(apiKey.expiresAt);
   const [expiry, setExpiry] = useState(initialExpiry);
@@ -429,10 +441,13 @@ function EditKeyModal({
   const submit = async () => {
     setSaving(true);
     try {
-      const scopes: Record<string, unknown> = applyProviderSelection(
-        apiKey.scopes,
-        providerSelection.selected,
-        providerSelection.defaultProvider,
+      const scopes = applyKeyPriority(
+        applyProviderSelection(
+          apiKey.scopes,
+          providerSelection.selected,
+          providerSelection.defaultProvider,
+        ),
+        priority,
       );
       const cap = parseFloat(spendCapUsd);
       if (spendCapUsd.trim() !== "" && Number.isFinite(cap) && cap > 0) {
@@ -487,6 +502,7 @@ function EditKeyModal({
           value={providerSelection}
           onChange={setProviderSelection}
         />
+        <KeyPriorityField value={priority} onChange={setPriority} />
         <div>
           <Label>Spend cap (USD, optional)</Label>
           <Input
@@ -537,16 +553,20 @@ function CreateKeyModal({
   const [providerSelection, setProviderSelection] = useState(
     initialProviderSelection({}),
   );
+  const [priority, setPriority] = useState(keyPriority({})); // [fork] W31
   const [expiry, setExpiry] = useState("");
   const [saving, setSaving] = useState(false);
 
   const submit = async () => {
     setSaving(true);
     try {
-      const scopes: Record<string, unknown> = applyProviderSelection(
-        {},
-        providerSelection.selected,
-        providerSelection.defaultProvider,
+      const scopes = applyKeyPriority(
+        applyProviderSelection(
+          {},
+          providerSelection.selected,
+          providerSelection.defaultProvider,
+        ),
+        priority,
       );
       const cap = parseFloat(spendCapUsd);
       if (spendCapUsd.trim() !== "" && Number.isFinite(cap) && cap > 0)
@@ -599,6 +619,7 @@ function CreateKeyModal({
           value={providerSelection}
           onChange={setProviderSelection}
         />
+        <KeyPriorityField value={priority} onChange={setPriority} />
         <div>
           <Label>Spend cap (USD, optional)</Label>
           <Input

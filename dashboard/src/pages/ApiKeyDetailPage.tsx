@@ -16,14 +16,13 @@ import {
   fmtCount,
   fmtDate,
   fmtDateTime,
-  fmtDay,
   fmtMs,
   fmtUsd,
   fmtUsdPrecise,
 } from "../lib/format";
 import { keyProviderIds } from "../lib/keyProviders";
 import { formatRowUsage } from "../lib/requestKinds";
-import { ALL_RANGES, fillBuckets } from "../lib/timeRange";
+import { ALL_RANGES, bucketLabel, fillBuckets } from "../lib/timeRange";
 import { useTimeRange } from "../lib/useTimeRange";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
@@ -61,14 +60,6 @@ function ScopeList({ values, empty }: { values?: string[]; empty: string }) {
       ))}
     </div>
   );
-}
-
-function bucketLabel(t: number, bucketSeconds: number): string {
-  if (bucketSeconds >= 86400) return fmtDay(t);
-  return new Date(t * 1000).toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 export function ApiKeyDetailPage() {

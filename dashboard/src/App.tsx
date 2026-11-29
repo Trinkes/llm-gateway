@@ -12,6 +12,8 @@ import { LivePage } from "./pages/LivePage";
 import { PlaygroundPage } from "./pages/PlaygroundPage";
 import { PowerPage } from "./pages/PowerPage";
 import { ProvidersPage } from "./pages/ProvidersPage";
+import { QueueDetailPage } from "./pages/QueueDetailPage";
+import { QueuesPage } from "./pages/QueuesPage";
 import { RequestsPage } from "./pages/RequestsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { TeamPage } from "./pages/TeamPage";
@@ -48,6 +50,9 @@ export default function App() {
           <Route path="/playground" element={<PlaygroundPage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/live" element={<LivePage />} />
+          {/* [fork] W31 */}
+          <Route path="/queues" element={<QueuesPage />} />
+          <Route path="/queues/:binding/:kind" element={<QueueDetailPage />} />
           <Route path="/power" element={<PowerPage />} />
           <Route path="/requests" element={<RequestsPage />} />
           <Route path="/email" element={<EmailPage />} />

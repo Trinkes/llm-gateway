@@ -1,5 +1,9 @@
 // [fork] W16: provider selection for API keys (several providers per key).
 import {
+  applyKeyPriority,
+  keyPriority,
+} from "../../../dashboard/src/lib/keyPriority";
+import {
   applyProviderSelection,
   initialProviderSelection,
   keyProviderIds,
@@ -77,6 +81,35 @@ describe("applyProviderSelection", () => {
       providers: ["local-m5", "local-m5-image"],
       defaultProvider: "local-m5",
     });
+  });
+
+  // [fork] W31
+  it("keeps the key's priority", () => {
+    for (const selected of [[], ["a"], ["a", "b"]]) {
+      expect(
+        applyProviderSelection({ priority: "low" }, selected, "a"),
+      ).toMatchObject({ priority: "low" });
+    }
+  });
+});
+
+// [fork] W31
+describe("key priority", () => {
+  it("is normal when absent or unknown", () => {
+    expect(keyPriority({})).toBe("normal");
+    expect(keyPriority({ priority: "urgent" })).toBe("normal");
+    expect(keyPriority({ priority: "high" })).toBe("high");
+  });
+
+  it("is stored only when it is not normal", () => {
+    const scopes = { spendCapUsd: 5, priority: "low" };
+    expect(applyKeyPriority(scopes, "high")).toEqual({
+      spendCapUsd: 5,
+      priority: "high",
+    });
+    expect(applyKeyPriority(scopes, "normal")).toEqual({ spendCapUsd: 5 });
+    expect(applyKeyPriority({}, "normal")).toEqual({});
+    expect(scopes.priority).toBe("low");
   });
 });
 
