@@ -7,7 +7,9 @@ import {
 } from "./admin";
 import { ensureSecrets } from "./secrets";
 
-const bootstrapCache = new WeakMap<Env, Promise<void>>();
+// [fork] W33: marks finished bootstraps; never share a pending promise between
+// requests (see secrets.ts).
+const bootstrapped = new WeakSet<Env>();
 
 /**
  * One-time self-serve initialization for a fresh deployment:
@@ -15,19 +17,13 @@ const bootstrapCache = new WeakMap<Env, Promise<void>>();
  * 2. Seed the default admin account + organization.
  * 3. Seed default system email templates.
  *
- * Memoized per isolate so the cost is a single `users` lookup per request
- * afterwards; the seed itself is idempotent under concurrent first requests.
+ * Skipped once it has succeeded in this isolate. Until then every request runs
+ * it; each step is safe under concurrent first requests.
  */
-export function ensureBootstrapped(env: Env): Promise<void> {
-  let promise = bootstrapCache.get(env);
-  if (!promise) {
-    promise = doBootstrap(env).catch(async (err) => {
-      bootstrapCache.delete(env);
-      throw err;
-    });
-    bootstrapCache.set(env, promise);
-  }
-  return promise;
+export async function ensureBootstrapped(env: Env): Promise<void> {
+  if (bootstrapped.has(env)) return;
+  await doBootstrap(env);
+  bootstrapped.add(env);
 }
 
 async function doBootstrap(env: Env): Promise<void> {

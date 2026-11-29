@@ -10,20 +10,23 @@ import { randomBytes, toBase64 } from "../utils/crypto";
  * Explicit env overrides still win when provided.
  */
 
-const authSecretCache = new WeakMap<Env, Promise<string>>();
-const encryptionKeyCache = new WeakMap<Env, Promise<string>>();
+// [fork] W33: cache values, never promises. A pending promise belongs to the
+// request that created it; if that request ends first, it never settles and
+// every later request awaiting it fails. Concurrent first calls each read the
+// setting, and getOrCreateSetting gives them all the same stored value.
+const authSecretCache = new WeakMap<Env, string>();
+const encryptionKeyCache = new WeakMap<Env, string>();
 
-function memoize(
-  cache: WeakMap<Env, Promise<string>>,
+async function memoize(
+  cache: WeakMap<Env, string>,
   env: Env,
   resolve: () => Promise<string>,
 ): Promise<string> {
-  let cached = cache.get(env);
-  if (!cached) {
-    cached = resolve();
-    cache.set(env, cached);
-  }
-  return cached;
+  const cached = cache.get(env);
+  if (cached !== undefined) return cached;
+  const value = await resolve();
+  cache.set(env, value);
+  return value;
 }
 
 /** Better Auth session-signing secret. */

@@ -43,30 +43,37 @@ export async function ensureInitialAdmin(env: Env): Promise<boolean> {
   const now = nowSeconds();
   const passwordHash = await hashPassword(password);
 
-  await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO users (id, name, email, emailVerified, createdAt, updatedAt)
-       VALUES (?, ?, ?, 1, ?, ?)`,
-    ).bind(userId, "Administrator", email, now, now),
-    env.DB.prepare(
-      `INSERT INTO accounts (id, accountId, providerId, userId, password, createdAt, updatedAt)
-       VALUES (?, ?, 'credential', ?, ?, ?, ?)`,
-    ).bind(newId("acc"), userId, userId, passwordHash, now, now),
-    env.DB.prepare(
-      `INSERT INTO organizations (id, name, slug, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?)`,
-    ).bind(
-      organizationId,
-      "Default Organization",
-      "default-organization",
-      now,
-      now,
-    ),
-    env.DB.prepare(
-      `INSERT INTO members (id, organizationId, userId, role, createdAt)
-       VALUES (?, ?, ?, 'owner', ?)`,
-    ).bind(newId("mem"), organizationId, userId, now),
-  ]);
+  try {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO users (id, name, email, emailVerified, createdAt, updatedAt)
+         VALUES (?, ?, ?, 1, ?, ?)`,
+      ).bind(userId, "Administrator", email, now, now),
+      env.DB.prepare(
+        `INSERT INTO accounts (id, accountId, providerId, userId, password, createdAt, updatedAt)
+         VALUES (?, ?, 'credential', ?, ?, ?, ?)`,
+      ).bind(newId("acc"), userId, userId, passwordHash, now, now),
+      env.DB.prepare(
+        `INSERT INTO organizations (id, name, slug, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).bind(
+        organizationId,
+        "Default Organization",
+        "default-organization",
+        now,
+        now,
+      ),
+      env.DB.prepare(
+        `INSERT INTO members (id, organizationId, userId, role, createdAt)
+         VALUES (?, ?, ?, 'owner', ?)`,
+      ).bind(newId("mem"), organizationId, userId, now),
+    ]);
+  } catch (error) {
+    // [fork] W33: another first request may have seeded the admin meanwhile.
+    const seeded = await env.DB.prepare("SELECT id FROM users LIMIT 1").first();
+    if (seeded) return false;
+    throw error;
+  }
 
   await assignTenantPrefixes(env, organizationId);
 
