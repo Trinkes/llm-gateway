@@ -389,6 +389,7 @@ describe("loadPowerData kinds", () => {
         kind: "audio",
         requests: 1,
         units: 0,
+        unitBusySeconds: 0,
         output: 0,
         input: 0,
         busySeconds: 4,
@@ -397,6 +398,7 @@ describe("loadPowerData kinds", () => {
         kind: "chat",
         requests: 2,
         units: 0,
+        unitBusySeconds: 0,
         output: 400,
         input: 2000,
         busySeconds: 2,
@@ -405,6 +407,7 @@ describe("loadPowerData kinds", () => {
         kind: "image",
         requests: 2,
         units: 3,
+        unitBusySeconds: 40,
         output: 0,
         input: 0,
         busySeconds: 40,
@@ -415,10 +418,27 @@ describe("loadPowerData kinds", () => {
         kind: "image",
         requests: 1,
         units: 4,
+        unitBusySeconds: 8,
         output: 0,
         input: 0,
         busySeconds: 8,
       },
+    ]);
+  });
+
+  // [fork] W35
+  it("sums the busy time of measured requests apart", async () => {
+    await host(600, T0, 10);
+    await request(T0 + 10, { method: "speech", units: 50, latencyMs: 1000 });
+    await request(T0 + 20, { method: "speech", latencyMs: 3000 });
+    const { periods } = await loadPowerData(e, ORG, range, NOW);
+    expect(periods[0].kinds).toEqual([
+      expect.objectContaining({
+        requests: 2,
+        units: 50,
+        unitBusySeconds: 1,
+        busySeconds: 4,
+      }),
     ]);
   });
 

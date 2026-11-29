@@ -1,10 +1,17 @@
 // [fork] W17: kind-agnostic usage formatting. Kind names, labels and units come
 // from API responses; only the unit values below are switched on.
 import type { SelectOption } from "../components/ui";
-import { fmtTokens } from "./format";
+import { fmtCount, fmtTokens } from "./format";
 
 /** What a request kind is measured in; null for kinds without a known unit. */
-export type KindUnit = "tokens" | "images" | null;
+export type KindUnit =
+  | "tokens"
+  | "images"
+  // [fork] W35: audio seconds, input characters, questions asked.
+  | "seconds"
+  | "characters"
+  | "questions"
+  | null;
 
 /** A kind with the unit and label the API attaches to it. */
 export interface KindInfo {
@@ -34,7 +41,30 @@ export interface UsageParts {
   latencyMs?: number | null;
 }
 
-/** "1.2K / 300" for tokens, "4 images" for images, "12.3 s" otherwise. */
+/** [fork] W35: "42 s audio", "2 min audio", "1 min 5 s audio". */
+function fmtAudio(seconds: number): string {
+  const min = Math.floor(seconds / 60);
+  const sec = seconds % 60;
+  const parts = [min > 0 && `${min} min`, sec > 0 && `${sec} s`];
+  return `${parts.filter(Boolean).join(" ")} audio`;
+}
+
+/** [fork] W35: the title of a row's units; null when it has none to show. */
+export function unitTitle(
+  unit: KindUnit,
+  units: number | null | undefined,
+): string | null {
+  if (unit === "images") return "Images";
+  if (!units) return null;
+  if (unit === "seconds") return "Audio";
+  if (unit === "characters") return "Characters";
+  return unit === "questions" ? "Questions" : null;
+}
+
+/**
+ * "1.2K / 300" for tokens, "4 images" for images, [fork] W35 "42 s audio",
+ * "1.2K characters" or "3 questions" when measured, "12.3 s" otherwise.
+ */
 export function formatUsage(unit: KindUnit, parts: UsageParts): string {
   if (unit === "tokens") {
     return `${fmtTokens(parts.tokensInput ?? 0)} / ${fmtTokens(parts.tokensOutput ?? 0)}`;
@@ -42,6 +72,14 @@ export function formatUsage(unit: KindUnit, parts: UsageParts): string {
   if (unit === "images") {
     const n = parts.units ?? 0;
     return `${n} ${n === 1 ? "image" : "images"}`;
+  }
+  // [fork] W35
+  if (parts.units) {
+    const { units } = parts;
+    if (unit === "seconds") return fmtAudio(units);
+    if (unit === "characters" || unit === "questions") {
+      return `${fmtCount(units)} ${units === 1 ? unit.slice(0, -1) : unit}`;
+    }
   }
   if (parts.latencyMs === null || parts.latencyMs === undefined) return "—";
   return `${(parts.latencyMs / 1000).toFixed(1)} s`;

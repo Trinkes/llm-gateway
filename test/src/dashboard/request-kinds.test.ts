@@ -3,6 +3,7 @@ import {
   formatRowUsage,
   formatUsage,
   kindOptions,
+  unitTitle,
   KindUsage,
 } from "../../../dashboard/src/lib/requestKinds";
 import { describe, expect, it } from "vitest";
@@ -19,6 +20,38 @@ describe("formatUsage", () => {
     expect(formatUsage("images", { units: 4 })).toBe("4 images");
     expect(formatUsage("images", { units: 1 })).toBe("1 image");
     expect(formatUsage("images", {})).toBe("0 images");
+  });
+
+  // [fork] W35
+  it.each([
+    ["seconds", 42, "42 s audio"],
+    ["seconds", 120, "2 min audio"],
+    ["seconds", 1265, "21 min 5 s audio"],
+    ["characters", 1, "1 character"],
+    ["characters", 1200, "1.2K characters"],
+    ["questions", 1, "1 question"],
+    ["questions", 3, "3 questions"],
+  ] as const)("shows %s: %i as %s", (unit, units, text) => {
+    expect(formatUsage(unit, { units, latencyMs: 900 })).toBe(text);
+  });
+
+  it.each(["seconds", "characters", "questions"] as const)(
+    "shows the time when no %s were measured",
+    (unit) => {
+      expect(formatUsage(unit, { units: null, latencyMs: 900 })).toBe("0.9 s");
+      expect(formatUsage(unit, { units: 0, latencyMs: 900 })).toBe("0.9 s");
+      expect(formatUsage(unit, {})).toBe("—");
+    },
+  );
+
+  it("titles a measured amount", () => {
+    expect(unitTitle("images", null)).toBe("Images");
+    expect(unitTitle("seconds", 3)).toBe("Audio");
+    expect(unitTitle("characters", 3)).toBe("Characters");
+    expect(unitTitle("questions", 3)).toBe("Questions");
+    expect(unitTitle("questions", null)).toBeNull();
+    expect(unitTitle("tokens", 3)).toBeNull();
+    expect(unitTitle(null, 3)).toBeNull();
   });
 
   it("falls back to seconds for an unknown kind", () => {

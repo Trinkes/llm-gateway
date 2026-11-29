@@ -1,6 +1,7 @@
 // [fork] W20: image edits, transcriptions, speech and systemone over a vpc
 // provider. The shared flow (policy, rate limit, heartbeat) is covered by
 // image_generations_v2.test.ts; these tests cover what each route adds.
+import { wavBytes } from "../metrics/wav-fixture";
 import { alwaysWaiting, fakeScheduler, REFUSED } from "./fake-scheduler";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getProviderConfig } from "~/src/llm/credential-store";
@@ -196,7 +197,7 @@ describe("audioSpeechV2", () => {
       provider: "local-box",
       model: "voice",
     });
-    expect(outcome).toMatchObject({ statusCode: 200, costUsd: 0, units: null });
+    expect(outcome).toMatchObject({ statusCode: 200, costUsd: 0, units: 4 });
     expect(mockGetModelPricing).not.toHaveBeenCalled();
   });
 
@@ -1335,5 +1336,102 @@ describe("vpc routes with a queue", () => {
     expect(res.status).toBe(502);
     scheduler.expectEndings({ release: 1 });
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+// [fork] W35: each route records how much it processed.
+describe("request units", () => {
+  beforeEach(() => mockGetProviderConfig.mockResolvedValue(box()));
+
+  async function recordedUnits(
+    route: typeof audioSpeechV2,
+    request: Request,
+    response?: Response,
+  ) {
+    const res = await route({
+      request,
+      env: envWith(binding(response)),
+      apiKeyAuth: auth,
+      ctx,
+    });
+    await res.text();
+    await settled();
+    expect(mockRecord).toHaveBeenCalledTimes(1);
+    return mockRecord.mock.calls[0][2].units;
+  }
+
+  const speech = (input: string) =>
+    jsonRequest("/v1/audio/speech", { model: "local-box/voice", input });
+  const decision = (questions: unknown) =>
+    jsonRequest("/v1/systemone", { model: "local-box/d", questions });
+  const transcription = (file: File) =>
+    formRequest("/v1/audio/transcriptions", { model: "local-box/stt", file });
+
+  it("counts speech input by character, not UTF-16 unit", async () => {
+    expect(await recordedUnits(audioSpeechV2, speech("Olá 🙂"))).toBe(5);
+  });
+
+  it("counts the questions of a decision", async () => {
+    const body = decision({ a: { type: "noul" }, b: { type: "noul" } });
+    expect(await recordedUnits(systemoneV2, body)).toBe(2);
+  });
+
+  it.each([undefined, null, "q", ["q"], {}])(
+    "records no question count for questions = %j",
+    async (questions) => {
+      expect(await recordedUnits(systemoneV2, decision(questions))).toBeNull();
+    },
+  );
+
+  it("records the audio seconds of a direct reply", async () => {
+    const reply = Response.json({ text: "x", duration: 61.2 });
+    expect(
+      await recordedUnits(audioTranscriptionsV2, transcription(wav()), reply),
+    ).toBe(62);
+  });
+
+  it("falls back to the uploaded WAV header", async () => {
+    const file = new File([wavBytes(64_000)], "a.wav");
+    expect(
+      await recordedUnits(audioTranscriptionsV2, transcription(file)),
+    ).toBe(2);
+  });
+
+  it("still records a transcription it cannot measure", async () => {
+    expect(
+      await recordedUnits(audioTranscriptionsV2, transcription(wav())),
+    ).toBeNull();
+  });
+
+  it("records the audio seconds of a heartbeat reply", async () => {
+    const fetcher = {
+      fetch: vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        return Response.json({ text: "x", duration: 3 });
+      }),
+    };
+    const res = await audioTranscriptionsV2({
+      request: transcription(wav()),
+      env: envWith(fetcher),
+      apiKeyAuth: auth,
+      ctx,
+      timing: { graceMs: 5, heartbeatMs: 5 },
+    });
+    expect(await res.text()).toMatch(/^ +\{/);
+    await settled();
+    expect(mockRecord.mock.calls[0][2].units).toBe(3);
+  });
+
+  it.each<[string, typeof audioSpeechV2, () => Request]>([
+    ["speech", audioSpeechV2, () => speech("Olá")],
+    ["decision", systemoneV2, () => decision({ a: {} })],
+    [
+      "transcription",
+      audioTranscriptionsV2,
+      () => transcription(new File([wavBytes(64_000)], "a.wav")),
+    ],
+  ])("records no units for a failed %s", async (_, route, request) => {
+    const failed = new Response("bad", { status: 400 });
+    expect(await recordedUnits(route, request(), failed)).toBeNull();
   });
 });

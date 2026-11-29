@@ -7,8 +7,13 @@ import { kindInfo, type KindUnit } from "../metrics/request-kinds";
 export interface KindBusy {
   kind: string;
   requests: number;
-  /** Sum of the kind's own unit count (images); 0 for token kinds. */
+  /** Sum of the kind's own unit count (images, ...); 0 for token kinds. */
   units: number;
+  /**
+   * [fork] W35: the part of `busySeconds` from requests that recorded units.
+   * Others (older rows, audio of unknown length) are left out per unit.
+   */
+  unitBusySeconds: number;
   /** Output tokens: the per-1M base of token kinds that generate. */
   output: number;
   /** Input tokens: the per-1M base of token kinds without output (embeddings). */
@@ -34,7 +39,8 @@ export interface KindEnergy {
   electricityUsd: number | null;
   /**
    * Per 1M output tokens (per 1M input tokens for a token kind without
-   * output), per image, or per request (null unit).
+   * output), per image, audio minute, 1k characters or question, or per
+   * request (null unit, or [fork] W35 nothing measured).
    */
   perUnitUsd: number | null;
   /** What `perUnitUsd` is priced per; null when it is null. */
@@ -43,7 +49,25 @@ export interface KindEnergy {
 
 /** The pricing basis of a kind's `perUnitUsd`, so clients never infer it. */
 export type PerUnit =
-  "1M output tokens" | "1M input tokens" | "image" | "request";
+  | "1M output tokens"
+  | "1M input tokens"
+  | "image"
+  // [fork] W35
+  | "audio minute"
+  | "1k characters"
+  | "question"
+  | "request";
+
+/** [fork] W35: the scale and name of each counted unit's basis. */
+const COUNTED: Record<
+  Exclude<KindUnit, "tokens" | null>,
+  [scale: number, perUnit: PerUnit]
+> = {
+  images: [1, "image"],
+  seconds: [60, "audio minute"],
+  characters: [1000, "1k characters"],
+  questions: [1, "question"],
+};
 
 /** A kind's busy sums with its attributed energy. */
 export interface KindShare extends KindBusy {
@@ -87,6 +111,7 @@ export function addKindBusy(a: KindBusy[], b: KindBusy[]): KindBusy[] {
             kind: k.kind,
             requests: seen.requests + k.requests,
             units: seen.units + k.units,
+            unitBusySeconds: seen.unitBusySeconds + k.unitBusySeconds,
             output: seen.output + k.output,
             input: seen.input + k.input,
             busySeconds: seen.busySeconds + k.busySeconds,
@@ -104,7 +129,11 @@ function unitBase(k: KindShare, unit: KindUnit): [number, number, PerUnit] {
       ? [k.output, 1e6, "1M output tokens"]
       : [k.input, 1e6, "1M input tokens"];
   }
-  return unit === "images" ? [k.units, 1, "image"] : [k.requests, 1, "request"];
+  // Images always record their count; the other units may be unknown.
+  if (unit === null || (unit !== "images" && k.units === 0)) {
+    return [k.requests, 1, "request"];
+  }
+  return [k.units, ...COUNTED[unit]];
 }
 
 function perUnitCost(
@@ -115,7 +144,15 @@ function perUnitCost(
   if (k.electricityUsd === null || base === 0) {
     return { perUnitUsd: null, perUnit: null };
   }
-  return { perUnitUsd: (k.electricityUsd / base) * scale, perUnit };
+  // [fork] W35: only the energy of the requests that were measured.
+  const measured =
+    unit === "tokens" || perUnit === "request" || k.busySeconds === 0
+      ? 1
+      : k.unitBusySeconds / k.busySeconds;
+  return {
+    perUnitUsd: ((k.electricityUsd * measured) / base) * scale,
+    perUnit,
+  };
 }
 
 /** The API rows: unit and label attached, busiest kind first. */

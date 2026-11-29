@@ -128,7 +128,7 @@ describe("inFlightEntries", () => {
       ["a", "running", 0, "tokens"],
       ["b", "running", 0, "tokens"],
       ["i", "running", 0, "images"],
-      ["s", "running", 0, null],
+      ["s", "running", 0, "characters"], // [fork] W35,
     ]);
     // A clock behind the start never shows a negative age.
     expect(entries[0].elapsedMs).toBe(0);

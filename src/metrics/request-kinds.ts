@@ -1,7 +1,14 @@
 // [fork] W17: registry of request kinds (`request_metrics.method`). The
 // dashboards render from the unit and label attached here, never from a
 // hardcoded kind list, so a new route only needs a row in this table.
-export type KindUnit = "tokens" | "images" | null;
+export type KindUnit =
+  | "tokens"
+  | "images"
+  // [fork] W35: audio seconds, input characters, questions asked.
+  | "seconds"
+  | "characters"
+  | "questions"
+  | null;
 
 export interface KindInfo {
   kind: string;
@@ -13,10 +20,10 @@ const KINDS = new Map<string, { unit: KindUnit; label: string }>([
   ["chat", { unit: "tokens", label: "Chat" }],
   ["embedding", { unit: "tokens", label: "Embedding" }],
   ["image", { unit: "images", label: "Image" }],
-  // [fork] W20: passthrough routes (vpc_passthrough_v2.ts), measured in time.
-  ["transcription", { unit: null, label: "Transcription" }],
-  ["speech", { unit: null, label: "Speech" }],
-  ["decision", { unit: null, label: "Decision" }],
+  // [fork] W20: passthrough routes (vpc_passthrough_v2.ts); units: W35.
+  ["transcription", { unit: "seconds", label: "Transcription" }],
+  ["speech", { unit: "characters", label: "Speech" }],
+  ["decision", { unit: "questions", label: "Decision" }],
 ]);
 
 /** Unit and label of a kind; an unknown kind has no unit and labels itself. */

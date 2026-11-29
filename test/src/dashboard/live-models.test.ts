@@ -106,6 +106,10 @@ describe("modelUsage", () => {
 
   it("is a dash for a kind without a unit", () => {
     expect(modelUsage(model({ kind: "speech", unit: null }))).toBe("—");
+    // [fork] W35: counted when measured, as before when not.
+    const speech = { kind: "speech", unit: "characters" } as const;
+    expect(modelUsage(model({ ...speech, units: 50 }))).toBe("50 characters");
+    expect(modelUsage(model({ ...speech, units: 0 }))).toBe("—");
   });
 });
 

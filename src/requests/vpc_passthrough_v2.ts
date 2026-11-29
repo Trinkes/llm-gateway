@@ -3,6 +3,7 @@
 // and llama.cpp's `/v1/systemone` (typed decisions). Each reuses the image
 // route's flow (vpc-route.ts): same auth, policy, rate limit and one request
 // row per request, under its own kind (request-kinds.ts).
+import { audioSeconds } from "../metrics/audio-seconds";
 import { imageCount } from "../metrics/request-kinds";
 import { transcriptionUsage } from "../metrics/transcription-usage";
 import { imagePromptError } from "./image-prompt";
@@ -72,7 +73,7 @@ function singleTextFields(
   return undefined;
 }
 
-function isFile(value: unknown): boolean {
+function isFile(value: unknown): value is File {
   return typeof value === "object" && value !== null && "arrayBuffer" in value;
 }
 
@@ -80,6 +81,21 @@ function isFile(value: unknown): boolean {
 function formCount(value: unknown): number {
   const raw = text(value);
   return imageCount(/^\d+$/.test(raw) ? Number(raw) : undefined);
+}
+
+/** [fork] W35: characters as people count them, not UTF-16 units. */
+function characterCount(value: string): number {
+  let count = 0;
+  for (const _ of value) count++;
+  return count;
+}
+
+/** [fork] W35: how many questions a decision asks; null when unreadable. */
+function questionCount(questions: unknown): number | null {
+  if (!questions || typeof questions !== "object" || Array.isArray(questions)) {
+    return null;
+  }
+  return Object.keys(questions).length || null;
 }
 
 function postTo(path: string): VpcRouteSpec["send"] {
@@ -158,7 +174,8 @@ const TRANSCRIPTIONS: VpcRouteSpec = {
     if (repeated) return repeated;
     const rawModel = text(form.get("model"));
     if (!rawModel) return invalid("model is required");
-    if (!isFile(form.get("file"))) return invalid("file is required");
+    const file: unknown = form.get("file");
+    if (!isFile(file)) return invalid("file is required");
     // [fork] W21: the price comes from the JSON reply's `usage`, so only
     // replies that carry it are served: text, srt, vtt and streamed replies
     // would be free. JSON also tolerates the heartbeat's leading spaces.
@@ -174,7 +191,7 @@ const TRANSCRIPTIONS: VpcRouteSpec = {
       rawModel,
       contentType: null,
       tokens: 0,
-      units: null,
+      units: (reply) => audioSeconds(reply, file),
       body: (upstreamModel) => copyForm(form, { model: upstreamModel }),
     };
   },
@@ -199,7 +216,7 @@ const SPEECH: VpcRouteSpec = {
       rawModel,
       contentType: "application/json",
       tokens: 0,
-      units: null,
+      units: characterCount(body.input),
       body: (upstreamModel) =>
         JSON.stringify({ ...body, model: upstreamModel }),
     };
@@ -224,7 +241,7 @@ const SYSTEMONE: VpcRouteSpec = {
       rawModel,
       contentType: "application/json",
       tokens: 0,
-      units: null,
+      units: questionCount(body.questions),
       body: () => JSON.stringify(rest),
     };
   },

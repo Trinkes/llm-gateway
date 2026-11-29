@@ -82,6 +82,7 @@ interface KindRow {
   kind: string;
   requests: number;
   units: number;
+  unit_busy_s: number;
   output: number;
   input: number;
   busy_s: number;
@@ -217,6 +218,8 @@ SELECT p.i, COALESCE(SUM(m.input), 0) AS input, COALESCE(SUM(m.output), 0) AS ou
 const KINDS_SQL = `WITH ${PERIODS_CTE}
 SELECT p.i, r.method AS kind, COUNT(*) AS requests,
        COALESCE(SUM(r.units), 0) AS units,
+       COALESCE(SUM(CASE WHEN r.units IS NOT NULL THEN r.latency_ms END), 0)
+         / 1000.0 AS unit_busy_s,
        COALESCE(SUM(r.tokens_output), 0) AS output,
        COALESCE(SUM(r.tokens_input), 0) AS input,
        SUM(r.latency_ms) / 1000.0 AS busy_s
@@ -376,6 +379,7 @@ export async function loadPowerData(
       kind: row.kind,
       requests: row.requests,
       units: row.units,
+      unitBusySeconds: row.unit_busy_s,
       output: row.output,
       input: row.input,
       busySeconds: row.busy_s,

@@ -72,8 +72,14 @@ export interface RouteRequest {
    * provider's settings.
    */
   tokens: number | ((settings: Record<string, unknown>) => number);
-  /** Count of the kind's unit for a successful request (request-kinds.ts). */
-  units: number | null;
+  /**
+   * Count of the kind's unit for a successful request (request-kinds.ts),
+   * null when unknown. [fork] W35: a function when it is measured once the
+   * reply is in (given when the spec reads it). It must not throw: that
+   * would lose the request row.
+   */
+  units:
+    number | null | ((reply: Uint8Array | undefined) => Promise<number | null>);
   /** Overrides the spec's `heartbeat` for this request (e.g. a text reply). */
   heartbeat?: boolean;
 }
@@ -285,10 +291,18 @@ export async function serveVpcRoute(
         const costUsd = usage
           ? computeCostUsd(await getModelPricing(env, provider, model), usage)
           : 0;
+        // [fork] W35
+        let units: number | null = null;
+        if (succeeded) {
+          units =
+            typeof parsed.units === "function"
+              ? await parsed.units(reply)
+              : parsed.units;
+        }
         await recordChatRequest(env, attempt, {
           statusCode,
           costUsd,
-          units: succeeded ? parsed.units : null,
+          units,
           ...(errorMessage ? { errorMessage } : {}),
         });
         if (!charged) return;

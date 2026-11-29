@@ -11,7 +11,7 @@ import { fmtGpuEvicted } from "../lib/liveEvictions";
 import { smallestLivePreset } from "../lib/liveRangeFor";
 import { fmtWait, outcomeLabel, queuePath } from "../lib/queues";
 import { NO_API_KEY } from "../lib/requestExplorer";
-import { formatUsage } from "../lib/requestKinds";
+import { formatUsage, unitTitle } from "../lib/requestKinds";
 import { RequestCacheBadge } from "./RequestCacheBadge";
 import { RequestStatusBadge } from "./RequestStatusBadge";
 import { Badge, EmptyState, Spinner } from "./ui";
@@ -123,6 +123,7 @@ function DetailBody({
   const output = r.tokens_output ?? 0;
   // [fork] W17: token breakdown only for rows that carry tokens.
   const unit = r.kind_unit;
+  const measured = unitTitle(unit, r.units); // [fork] W35
   const box = useQuery({
     queryKey: ["live-at", r.id],
     queryFn: () => liveAt(r.id),
@@ -252,8 +253,8 @@ function DetailBody({
         </Section>
       ) : (
         <Section title="Usage">
-          {unit === "images" && (
-            <Field label="Images">
+          {measured && (
+            <Field label={measured}>
               {formatUsage(unit, { units: r.units })}
             </Field>
           )}

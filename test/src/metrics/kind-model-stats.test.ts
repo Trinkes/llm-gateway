@@ -71,7 +71,7 @@ describe("kindModelStats", () => {
       },
       {
         kind: "speech",
-        unit: null,
+        unit: "characters", // [fork] W35
         label: "Speech",
         provider: "tts",
         model: "kokoro",
