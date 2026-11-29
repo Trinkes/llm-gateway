@@ -1,4 +1,5 @@
 import { TenantService } from "../db/tenant";
+import { inFlightLabel } from "../live/in-flight";
 import { getProviderConfig } from "../llm/credential-store";
 import { GoogleDirectAdapter } from "../llm/google-direct-adapter";
 import {
@@ -52,16 +53,28 @@ import {
 import { maybeDisableAfterSpend } from "../metrics/spend-guard";
 import { SseOutputDetector } from "../metrics/sse-output-detector";
 import { StreamTimer, type StreamTimings } from "../metrics/stream-timer";
+import { keyPriority, requestPriority } from "../queue/priority";
+import { QueueRefusedError } from "../queue/queue-refused-error";
+import { QueuedCall } from "../queue/queued-call";
+import { queueForCall } from "../queue/settings";
 import { TraceSession, textCaptureTransform } from "../tracing/collector";
 import { ApiKeyAuth } from "../types";
 import { log } from "../utils/logger";
+import { sseWithKeepalive } from "./sse-keepalive";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+
+/** [fork] W31: a queued stream waits this long before its early 200. */
+const STREAM_GRACE_MS = 15_000;
+/** [fork] W31: interval between the keepalives after that. */
+const STREAM_KEEPALIVE_MS = 10_000;
 
 interface ChatCompletionsInput {
   request: Request;
   env: Env;
   apiKeyAuth: ApiKeyAuth;
   ctx: { waitUntil(promise: Promise<unknown>): void };
+  /** [fork] W31: tests only; defaults to the two values above. */
+  timing?: { graceMs: number; keepaliveMs: number };
 }
 
 interface ChatCompletionsRequest {
@@ -896,6 +909,11 @@ export async function chatCompletionsV2(
         "first" | "round-robin" | "failover" | undefined,
     });
   }
+  // [fork] W31: wait for a place first if this backend and kind have a queue.
+  // Vertex ignores the vpc settings, so it is always public.
+  const queue = isVertexProvider(providerName)
+    ? null
+    : queueForCall(settings, config.settings, attempt.method);
   const upstreamBody = JSON.stringify({
     // [fork] W3: provider settings.injectBody, client values win.
     ...applyInjectBody(chatBody, config.settings?.injectBody, stream),
@@ -908,19 +926,58 @@ export async function chatCompletionsV2(
     undefined
       ? { max_tokens: chatBody.max_tokens ?? chatBody.max_completion_tokens }
       : {}),
+    // [fork] W31: it only sets the priority here; JSON leaves undefined out.
+    ...(queue ? { service_tier: undefined } : {}),
   });
   trace?.setUpstreamRequest({
     endpoint: client.chatCompletionsUrl(),
     method: "POST",
     body: upstreamBody,
   });
-  let upstream: Response;
-  if (stream) {
+
+  // [fork] W31: a queued call has its own signal, because a client can also
+  // leave by cancelling the early SSE response.
+  const clientLeft = new AbortController();
+  if (queue) {
+    signal.addEventListener("abort", () => clientLeft.abort(), { once: true });
+    // The listener misses a client that left before it was added.
+    if (signal.aborted) clientLeft.abort();
+  }
+  const failedStatus = (status = 500) =>
+    clientLeft.signal.aborted ? 499 : status;
+  const refused = (err: QueueRefusedError): Response => {
+    record({ statusCode: err.status, errorMessage: err.message });
+    trace?.setOutboundResponse(err.toBody());
+    submitTrace();
+    return err.toResponse();
+  };
+  /** Without a queue, a body that cannot be read adds no row, as before. */
+  const readText = async (reply: Response): Promise<string> => {
     try {
-      upstream = await client.chatCompletions(upstreamBody, { signal });
+      return await reply.text();
     } catch (err) {
+      if (queue) {
+        const message = err instanceof Error ? err.message : String(err);
+        record({
+          statusCode: failedStatus(reply.ok ? 500 : reply.status),
+          errorMessage: message,
+        });
+        trace?.setUpstreamResponse({ status: reply.status, error: message });
+        submitTrace();
+      }
+      throw err;
+    }
+  };
+
+  // [fork] W31: a function, so a queued stream can send keepalives meanwhile.
+  const streamReply = async (sending: Promise<Response>): Promise<Response> => {
+    let upstream: Response;
+    try {
+      upstream = await sending;
+    } catch (err) {
+      if (err instanceof QueueRefusedError) return refused(err);
       record({
-        statusCode: 500,
+        statusCode: failedStatus(),
         errorMessage: err instanceof Error ? err.message : String(err),
       });
       trace?.setUpstreamResponse({
@@ -930,7 +987,7 @@ export async function chatCompletionsV2(
       throw err;
     }
     if (!upstream.ok) {
-      const text = await upstream.text();
+      const text = await readText(upstream);
       record({
         statusCode: upstream.status,
         errorMessage: `Upstream error (${upstream.status}): ${text.slice(0, 512)}`,
@@ -980,7 +1037,7 @@ export async function chatCompletionsV2(
           : {}),
       },
     });
-  }
+  };
 
   if (cacheKey) {
     const cached = await getCachedResponse(env, organizationId, cacheKey);
@@ -994,11 +1051,54 @@ export async function chatCompletionsV2(
     }
   }
 
+  // [fork] W31: after the cache lookup, so a hit never waits.
+  const call = new QueuedCall({
+    env,
+    ctx,
+    queue,
+    attempt,
+    priority: requestPriority(
+      keyPriority(apiKeyAuth.scopes),
+      chatBody.service_tier,
+    ),
+    keyName: apiKeyAuth.name,
+    label: inFlightLabel(attempt.method),
+    waitLimitMs: queue
+      ? 1000 *
+        (stream ? queue.settings.keepaliveWaitS : queue.settings.plainWaitS)
+      : 0,
+    signal: clientLeft.signal,
+  });
+  const sending = call.run(async () => {
+    const reply = await client.chatCompletions(upstreamBody, {
+      signal: queue ? clientLeft.signal : signal,
+    });
+    if (!clientLeft.signal.aborted) return reply;
+    // The abort came too late to stop this reply, and nobody will read it.
+    ctx.waitUntil(reply.body?.cancel().catch(() => {}) ?? Promise.resolve());
+    throw new Error("Client left before the upstream answered");
+  });
+  if (stream) {
+    const reply = streamReply(sending);
+    if (!queue) return reply;
+    // Same synchronous step as `run`, so the grace period covers the whole wait.
+    return sseWithKeepalive(reply, {
+      ...(input.timing ?? {
+        graceMs: STREAM_GRACE_MS,
+        keepaliveMs: STREAM_KEEPALIVE_MS,
+      }),
+      ctx,
+      onCancel: () => clientLeft.abort(),
+    });
+  }
+
+  let upstream: Response;
   try {
-    upstream = await client.chatCompletions(upstreamBody, { signal });
+    upstream = await sending;
   } catch (err) {
+    if (err instanceof QueueRefusedError) return refused(err); // [fork] W31
     record({
-      statusCode: 500,
+      statusCode: failedStatus(),
       errorMessage: err instanceof Error ? err.message : String(err),
     });
     trace?.setUpstreamResponse({
@@ -1007,7 +1107,7 @@ export async function chatCompletionsV2(
     submitTrace();
     throw err;
   }
-  const upstreamText = await upstream.text();
+  const upstreamText = await readText(upstream);
   if (!upstream.ok) {
     record({
       statusCode: upstream.status,
