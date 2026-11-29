@@ -1,9 +1,9 @@
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RequestScheduler } from "~/src/durable/request-scheduler";
 import type { ChatAttempt } from "~/src/metrics/request-logger";
 import { QueueRefusedError } from "~/src/queue/queue-refused-error";
 import { QueuedCall, type QueuedCallInput } from "~/src/queue/queued-call";
-import { readSchedulerState } from "~/src/queue/scheduler-client";
 import { queueDefaults, type ConfiguredQueue } from "~/src/queue/settings";
 import type { AcquireCall, AcquireResult } from "~/src/queue/types";
 
@@ -260,32 +260,60 @@ describe("QueuedCall with a place", () => {
 });
 
 describe("QueuedCall with the real scheduler", () => {
-  it("holds a place until the body ends, and the next call then gets it", async () => {
-    vi.useRealTimers();
-    const organizationId = crypto.randomUUID();
-    const start = (id: string) => {
-      const attempt = { ...setup().attempt, organizationId, inFlightId: id };
-      return setup({ attempt }, env.REQUEST_SCHEDULER).call;
-    };
-    const states = async () =>
-      (await readSchedulerState(env, organizationId))!.entries.map(
-        ({ id, state }) => [id, state],
-      );
+  /** The real logic and SQLite, but on the fake clock and timers. */
+  async function drive(run: (real: RequestScheduler) => Promise<void>) {
+    vi.useRealTimers(); // Until inside the object.
+    const ns = env.REQUEST_SCHEDULER;
+    await runInDurableObject(
+      ns.get(ns.newUniqueId()),
+      async (real: RequestScheduler) => {
+        vi.useFakeTimers();
+        real.now = () => Date.now();
+        client = new AbortController(); // Only usable where it was made.
+        try {
+          await run(real);
+        } finally {
+          // End open calls and polls before real timers come back.
+          client.abort();
+          await vi.advanceTimersByTimeAsync(real.pollMs);
+          vi.useRealTimers();
+        }
+      },
+    );
+  }
 
-    const first = await start("a").run(async () => new Response("first"));
-    const second = start("b").run(async () => new Response("second"));
-    await vi.waitFor(async () =>
-      expect(await states()).toEqual([
+  it("holds a place until the body ends, and the next call then gets it", () =>
+    drive(async (real) => {
+      const namespace = { idFromName: (name: string) => name, get: () => real };
+      const start = (id: string) => {
+        const attempt = { ...setup().attempt, inFlightId: id };
+        const { call } = setup({ attempt }, namespace);
+        return watch(call.run(async () => new Response(id)));
+      };
+      const states = () =>
+        real.state().entries.map(({ id, state }) => [id, state]);
+
+      const first = start("a");
+      const second = start("b");
+      await flush();
+      expect(first.settled).toBe(true);
+      expect(second.settled).toBe(false);
+      expect(states()).toEqual([
         ["a", "running"],
         ["b", "waiting"],
-      ]),
-    );
-    expect(await first.text()).toBe("first");
-    expect(await (await second).text()).toBe("second");
-    await Promise.all(background);
-    expect(await states()).toEqual([]);
-    expect(logged).not.toHaveBeenCalled();
-  });
+      ]);
+
+      expect(await first.value!.text()).toBe("a");
+      await flush();
+      expect(second.settled).toBe(true);
+      expect(states()).toEqual([["b", "running"]]);
+
+      expect(await second.value!.text()).toBe("b");
+      await flush();
+      expect(states()).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(logged).not.toHaveBeenCalled();
+    }));
 });
 
 describe("QueuedCall renewals", () => {
