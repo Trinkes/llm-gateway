@@ -281,6 +281,34 @@ describe("GET /api/queues", () => {
     ]);
   });
 
+  it("lists only this organization's providers on a shared binding", async () => {
+    await env.DB.batch(
+      [
+        [ORG, "mine", "ALL"],
+        [OTHER, "leaky-other-org", "ALL"],
+        [OTHER, "leaky-empty", "EMPTY"],
+      ].map(([org, provider, binding]) =>
+        env.DB.prepare(
+          "INSERT INTO provider_configs (id, organization_id, provider, config) VALUES (?, ?, ?, ?)",
+        ).bind(
+          `${org}-${provider}`,
+          org,
+          provider,
+          JSON.stringify({
+            keys: [],
+            settings: { transport: "vpc", vpcBinding: binding },
+          }),
+        ),
+      ),
+    );
+    const { body } = await call("GET", "/api/queues");
+    expect(body.bindings).toEqual([
+      { binding: "ALL", providers: ["mine"] },
+      { binding: "BOX", providers: [] },
+      { binding: "EMPTY", providers: [] },
+    ]);
+  });
+
   it("never returns another organization's data", async () => {
     await saveRow(OTHER, queueKey("THEIRS", "chat"), { revision: 1, limit: 1 });
     await saveRow(ORG, "queuexyz", { revision: 1, limit: 1 });
@@ -440,6 +468,21 @@ describe("DELETE /api/queues/:binding/:kind", () => {
       `/api/queues/OLD/chat/history?from=${FROM}&to=${FROM + 60}`,
     );
     expect(history.body.totals.calls).toBe(1);
+  });
+
+  it("removes a saved queue whose kind is no longer registered", async () => {
+    await saveRow(ORG, "queue:OLD:retired", { revision: 1, limit: 1 });
+    const res = await call("DELETE", "/api/queues/OLD/retired");
+    expect(res).toEqual({ status: 200, body: { ok: true } });
+    expect(await settingKeys()).toEqual([]);
+    expect(await audits()).toEqual([
+      {
+        action: "delete",
+        resource_type: "queue",
+        resource_id: "OLD:retired",
+        user_id: "u",
+      },
+    ]);
   });
 
   it.each([

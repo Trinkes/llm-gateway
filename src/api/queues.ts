@@ -163,7 +163,8 @@ queuesRouter.delete("/:binding/:kind", requireAdmin(), async (c) => {
   const binding = c.req.param("binding");
   const kind = c.req.param("kind");
   const notFound = () => c.json({ error: "Queue not found" }, 404);
-  if (!VPC_BINDING_RE.test(binding) || !isKnownKind(kind)) return notFound();
+  // Not the kind registry: a row of a retired kind must stay removable.
+  if (!VPC_BINDING_RE.test(binding) || kind.includes(":")) return notFound();
   const removed = await new TenantService(c.env.DB).deleteSetting(
     orgId,
     queueKey(binding, kind),

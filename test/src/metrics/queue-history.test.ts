@@ -193,6 +193,71 @@ describe("window and buckets", () => {
   });
 });
 
+describe("wait figures per group", () => {
+  const H2 = FROM + 3600;
+
+  // Uneven group sizes and overlapping waits, so ranks that ignore the group
+  // give a different p95. The long timeout and the full row must not count.
+  beforeEach(async () => {
+    await seed([
+      { id: "a1", ts: FROM + 1, priority: "high", key: "k1", wait: 1_000 },
+      { id: "a2", ts: FROM + 2, priority: "high", key: "k1", wait: 3_000 },
+      { id: "a3", ts: FROM + 3, priority: "normal", key: "k2", wait: 2_000 },
+      { id: "a4", ts: FROM + 4, priority: "normal", key: "k2", wait: 4_000 },
+      { id: "a5", ts: FROM + 5, priority: "normal", key: "k2", wait: 6_000 },
+      {
+        id: "a6",
+        ts: FROM + 6,
+        priority: "normal",
+        key: "k2",
+        outcome: "timeout",
+        wait: 900_000,
+      },
+      { id: "b1", ts: H2 + 1, priority: "normal", key: "k1", wait: 10_000 },
+      {
+        id: "b2",
+        ts: H2 + 2,
+        priority: "low",
+        key: null,
+        outcome: "full",
+        wait: 500_000,
+      },
+    ]);
+  });
+
+  const figures = (g: {
+    calls: number;
+    waitAvgMs: number | null;
+    waitP95Ms: number | null;
+  }) => [g.calls, g.waitAvgMs, g.waitP95Ms];
+
+  it("gives each time bucket its own average and p95", async () => {
+    const { series } = await history();
+    expect(series.map((p) => [p.t, ...figures(p)])).toEqual([
+      [FROM, 6, 3_200, 6_000],
+      [H2, 2, 10_000, 10_000],
+    ]);
+  });
+
+  it("gives each priority its own average and p95", async () => {
+    const { byPriority } = await history();
+    expect(byPriority.map((p) => [p.priority, ...figures(p)])).toEqual([
+      ["high", 2, 2_000, 3_000],
+      ["normal", 5, 5_500, 10_000],
+      ["low", 1, null, null],
+    ]);
+  });
+
+  it("gives each key its own average and p95", async () => {
+    const { byKey } = await history();
+    expect(byKey.map((k) => [k.apiKeyId, ...figures(k)])).toEqual([
+      ["k2", 4, 4_000, 6_000],
+      ["k1", 3, 4_667, 10_000],
+      [null, 1, null, null],
+    ]);
+  });
+});
+
 describe("groups", () => {
   it("lists priorities highest first", async () => {
     await seed([
