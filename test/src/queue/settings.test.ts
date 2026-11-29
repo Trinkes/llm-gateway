@@ -65,6 +65,15 @@ describe("parseQueueInput", () => {
       });
   });
 
+  it.each(["toString", "constructor", "__proto__"])(
+    "rejects %s, a name every object inherits",
+    (name) => {
+      // JSON.parse, like a request body: it makes even __proto__ a plain field.
+      const body = JSON.parse(`{ "limit": 1, "${name}": 1 }`);
+      expect(parseQueueInput(body)).toEqual({ error: `Unknown field ${name}` });
+    },
+  );
+
   it("keeps only the given fields", () => {
     expect(parseQueueInput({ limit: 2, holdS: 5 })).toEqual({
       limit: 2,

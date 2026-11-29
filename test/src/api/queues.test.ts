@@ -370,6 +370,18 @@ describe("PUT /api/queues/:binding/:kind", () => {
     ]);
   });
 
+  it("configures the scheduler after the save and before the audit", async () => {
+    let atConfigure: unknown;
+    const sched = scheduler({
+      configure: vi.fn(async () => {
+        atConfigure = { saved: await settingKeys(), audits: await audits() };
+      }),
+    });
+    await call("PUT", "/api/queues/BOX/chat", { body, sched });
+    expect(atConfigure).toEqual({ saved: ["queue:BOX:chat"], audits: [] });
+    expect(await audits()).toHaveLength(1);
+  });
+
   it("returns an omitted optional field to its default", async () => {
     await call("PUT", "/api/queues/BOX/image", {
       body: { limit: 2, holdS: 5 },
@@ -393,6 +405,7 @@ describe("PUT /api/queues/:binding/:kind", () => {
     const res = await call("PUT", "/api/queues/BOX/chat", { body, sched });
     expect(res.status).toBe(200);
     expect(await settingKeys()).toEqual(["queue:BOX:chat"]);
+    expect(await audits()).toHaveLength(1);
   });
 
   it.each([

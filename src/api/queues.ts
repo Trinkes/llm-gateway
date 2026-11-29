@@ -142,6 +142,8 @@ queuesRouter.put("/:binding/:kind", requireAdmin(), async (c) => {
     input,
     settings: { ...queueDefaults(kind), ...input },
   };
+  // Best effort: the queue's next new call brings the settings anyway.
+  await configureQueue(c.env, orgId, queue);
   await auditLog(c.env, {
     organizationId: orgId,
     userId: session.userId,
@@ -150,8 +152,6 @@ queuesRouter.put("/:binding/:kind", requireAdmin(), async (c) => {
     resourceId: `${binding}:${kind}`,
     details: { binding, kind, settings: queue.settings },
   });
-  // Best effort: the queue's next new call brings the settings anyway.
-  await configureQueue(c.env, orgId, queue);
   return c.json({ queue });
 });
 

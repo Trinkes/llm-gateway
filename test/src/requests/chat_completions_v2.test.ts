@@ -931,6 +931,31 @@ describe("chatCompletionsV2 with a queue", () => {
       },
     );
 
+    it.each([false, true])(
+      "without a queue, still aborts the upstream call (stream: %s)",
+      async (stream) => {
+        tenant.settings = {};
+        const scheduler = fakeScheduler();
+        const client = new AbortController();
+        const abortedAtUpstream: (boolean | undefined)[] = [];
+        const fetch = async (_url: string, init: RequestInit) => {
+          abortedAtUpstream.push(init.signal?.aborted);
+          client.abort();
+          abortedAtUpstream.push(init.signal?.aborted);
+          throw new Error("network gone");
+        };
+
+        await expect(
+          start(scheduler, fetch, {
+            body: { stream },
+            signal: client.signal,
+          }),
+        ).rejects.toThrow("network gone");
+        expect(abortedAtUpstream).toEqual([false, true]);
+        expect(scheduler.acquire).not.toHaveBeenCalled();
+      },
+    );
+
     it("cancels a reply that still arrives after that", async () => {
       const scheduler = fakeScheduler();
       const upstream = openUpstream();

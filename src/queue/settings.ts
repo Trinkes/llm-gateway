@@ -62,7 +62,7 @@ export function parseQueueInput(body: unknown): QueueInput | { error: string } {
   }
   const record = body as Record<string, unknown>;
   for (const key of Object.keys(record)) {
-    if (!(key in RANGES)) return { error: `Unknown field ${key}` };
+    if (!Object.hasOwn(RANGES, key)) return { error: `Unknown field ${key}` };
   }
   const input: Partial<QueueSettings> = {};
   for (const field of FIELDS) {
