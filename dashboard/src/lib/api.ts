@@ -295,6 +295,8 @@ export interface LiveSnapshot {
   inFlight: InFlightEntry[];
   /** [fork] W24: one status line per vpc provider. */
   backends: BackendStatus[];
+  /** [fork] W31: queues with a live call; null when the scheduler is unreadable. */
+  queues: Array<QueueSummary & { label: string }> | null;
 }
 
 // [fork] W24: in-flight calls and backend status (mirror src/live/in-flight.ts
@@ -310,10 +312,13 @@ export interface InFlightEntry {
   unit: KindUnit;
   /** Epoch ms. */
   startedAt: number;
-  /** `queued` only where the backend serves one call at a time. */
+  /** `queued` only while the gateway's scheduler holds the call back. */
   state: "running" | "queued";
-  /** 0 for the call being served; n for the n-th call waiting behind it. */
+  /** 0 unless queued; then the scheduler's 1-based place. */
   position: number;
+  /** [fork] W31: null for a call that is not in the scheduler. */
+  priority: Priority | null;
+  effectivePriority: Priority | null;
   elapsedMs: number;
 }
 

@@ -416,7 +416,7 @@ describe("MetricsBuffer in-flight calls", () => {
 
   it("drops calls too old to still be running", async () => {
     const s = await stub();
-    await s.startCall(call("lost", Date.now() - 16 * 60_000));
+    await s.startCall(call("lost", Date.now() - 31 * 60_000));
     await s.startCall(call("fresh"));
     const ids = (await s.liveState(ORG, [], 0, 10)).inFlight.map((c) => c.id);
     expect(ids).toEqual(["fresh"]);

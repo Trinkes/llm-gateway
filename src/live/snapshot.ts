@@ -6,11 +6,14 @@ import {
   type MetricsBuffer,
 } from "../durable/metrics-buffer";
 import { readUpstreamHealth } from "../health/upstream-health";
+import { kindInfo } from "../metrics/request-kinds";
 import {
   latestRequestStatement,
   withKindInfo,
   type RequestLogRow,
 } from "../metrics/request-log";
+import { readSchedulerState } from "../queue/scheduler-client";
+import type { QueueSummary, SchedulerState } from "../queue/types";
 import {
   backendStatuses,
   LAST_ERROR_WINDOW_S,
@@ -120,6 +123,19 @@ export interface LiveSnapshot {
   inFlight: InFlightEntry[];
   /** [fork] W24: one status line per vpc provider. */
   backends: BackendStatus[];
+  /** [fork] W31: queues with a running, waiting or held call; null when the scheduler is unreadable. */
+  queues: Array<QueueSummary & { label: string }> | null;
+}
+
+/** [fork] W31: the queues that have a live call, with their kind's label. */
+export function liveQueues(
+  state: SchedulerState | null,
+): LiveSnapshot["queues"] {
+  return (
+    state?.queues
+      .filter((q) => q.running + q.waiting + q.held > 0)
+      .map((q) => ({ ...q, label: kindInfo(q.kind).label })) ?? null
+  );
 }
 
 const THROUGHPUT_WINDOW_S = 600;
@@ -289,13 +305,14 @@ async function readRequestLog(
   providers: VpcProvider[];
   lastErrors: unknown[];
   inFlight: InFlightEntry[];
+  queues: LiveSnapshot["queues"];
 }> {
   const to =
     (Math.floor(nowMs / 1000 / THROUGHPUT_BUCKET_S) + 1) * THROUGHPUT_BUCKET_S;
   const from = to - THROUGHPUT_WINDOW_S;
   const vpc = await vpcProviders(env, organizationId);
   const providers = vpc.map((p) => p.provider);
-  const [[last, rows, errors], buffered] = await Promise.all([
+  const [[last, rows, errors], buffered, scheduler] = await Promise.all([
     env.DB.batch([
       latestRequestStatement(env, organizationId),
       ...(providers.length > 0
@@ -311,6 +328,8 @@ async function readRequestLog(
         : []),
     ]),
     bufferedLiveState(env, organizationId, providers, from, to),
+    // [fork] W31: its own 2 s limit; null on any failure.
+    readSchedulerState(env, organizationId),
   ]);
   const pending = buffered.rows;
   const raw = last.results[0] as unknown as
@@ -330,7 +349,8 @@ async function readRequestLog(
     models: modelActivity(merged, providers, from, to, THROUGHPUT_BUCKET_S),
     providers: vpc,
     lastErrors: errors?.results ?? [],
-    inFlight: inFlightEntries(buffered.inFlight, nowMs),
+    inFlight: inFlightEntries(buffered.inFlight, nowMs, scheduler),
+    queues: liveQueues(scheduler),
   };
 }
 
