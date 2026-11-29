@@ -100,9 +100,9 @@ export function withKindInfo<T extends { method: string }>(
   return { ...row, kind_unit: info.unit, kind_label: info.label };
 }
 
-type RawRow = Omit<RequestLogRow, "kind_unit" | "kind_label">;
+export type RawRow = Omit<RequestLogRow, "kind_unit" | "kind_label">;
 
-const ROW_COLUMNS = `m.id, m.api_key_id, m.timestamp, m.provider, m.model, m.method,
+export const ROW_COLUMNS = `m.id, m.api_key_id, m.timestamp, m.provider, m.model, m.method,
   m.status_code, m.latency_ms, m.tokens_input, m.tokens_output, m.tokens_cached,
   m.tokens_cache_read, m.tokens_cache_write, m.cost_usd, m.error_message,
   m.cache_hit, m.ttft_ms, m.decode_ms, m.units,
