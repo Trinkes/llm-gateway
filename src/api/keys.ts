@@ -7,6 +7,7 @@ import {
   isKnownProviderName,
 } from "../llm/provider-registry";
 import { reconcileKeyDisable } from "../metrics/spend-guard";
+import { PRIORITIES, type Priority } from "../queue/priority";
 import { newId } from "../tenants/encryption";
 import { getTenantPrefixInfo } from "../tenants/prefixes";
 import { ApiKeyScopes } from "../types";
@@ -76,6 +77,13 @@ function validateScopes(scopes: unknown): ApiKeyScopes {
       );
     }
     out.defaultProvider = canonicalProviderName(input.defaultProvider);
+  }
+  // [fork] W31: call priority for the queue.
+  if (input.priority !== undefined) {
+    if (!PRIORITIES.some((p) => p === input.priority)) {
+      throw new Error("scopes.priority must be high, normal or low");
+    }
+    out.priority = input.priority as Priority;
   }
   // [fork] W16: bare model ids go to the default provider, so it must be one
   // the key may use.

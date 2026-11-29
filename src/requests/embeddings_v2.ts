@@ -1,4 +1,5 @@
 import { TenantService } from "../db/tenant";
+import { inFlightLabel } from "../live/in-flight";
 import { getProviderConfig } from "../llm/credential-store";
 import { upstreamModelId } from "../llm/model-aliases";
 import {
@@ -14,6 +15,11 @@ import {
 import { resolveFetcher, type UpstreamFetcher } from "../llm/transport";
 import { V1OpenAICompatibleClient } from "../llm/v1-provider";
 import { recordChatRequest, startAttempt } from "../metrics/request-logger";
+import { keyPriority, requestPriority } from "../queue/priority";
+import { QueueRefusedError } from "../queue/queue-refused-error";
+import { QueuedCall } from "../queue/queued-call";
+import { takeServiceTier } from "../queue/service-tier-body";
+import { queueForCall } from "../queue/settings";
 import { ApiKeyAuth } from "../types";
 
 export interface EmbeddingsInput {
@@ -125,16 +131,36 @@ export async function embeddingsV2(input: EmbeddingsInput): Promise<Response> {
         console.error("failed to record embedding metrics", err),
       ),
     );
+  const fullBody = JSON.stringify({
+    ...body,
+    model: upstreamModelId(config.settings, model), // [fork] W18
+  });
+  // [fork] W31: wait for a place first if this backend and kind have a queue.
+  const queue = queueForCall(settings, config.settings, attempt.method);
+  const { tier, body: sentBody } = queue
+    ? takeServiceTier(fullBody)
+    : { tier: undefined, body: fullBody };
+  const call = new QueuedCall({
+    env,
+    ctx,
+    queue,
+    attempt,
+    priority: requestPriority(keyPriority(apiKeyAuth.scopes), tier),
+    keyName: apiKeyAuth.name,
+    label: inFlightLabel(attempt.method),
+    waitLimitMs: queue ? 1000 * queue.settings.plainWaitS : 0,
+    signal: request.signal,
+  });
   let upstream: Response;
   try {
-    upstream = await client.embeddings(
-      JSON.stringify({
-        ...body,
-        model: upstreamModelId(config.settings, model), // [fork] W18
-      }),
-      { signal: request.signal },
+    upstream = await call.run(() =>
+      client.embeddings(sentBody as string, { signal: request.signal }),
     );
   } catch (error) {
+    if (error instanceof QueueRefusedError) {
+      record({ statusCode: error.status, errorMessage: error.message });
+      return error.toResponse();
+    }
     const message = error instanceof Error ? error.message : String(error);
     record({ statusCode: 502, errorMessage: message });
     return errorBody("upstream_error", message);

@@ -4,6 +4,7 @@
 // fetcher, the rate limit, one request row per request, and the heartbeat for
 // slow upstreams. Moved out of image_generations_v2.ts (W15, W19) unchanged.
 import { TenantService } from "../db/tenant";
+import { inFlightLabel } from "../live/in-flight";
 import { getProviderConfig } from "../llm/credential-store";
 import { upstreamModelId } from "../llm/model-aliases";
 import {
@@ -27,6 +28,11 @@ import {
 } from "../metrics/cost-tracker";
 import { recordChatRequest, startAttempt } from "../metrics/request-logger";
 import { maybeDisableAfterSpend } from "../metrics/spend-guard";
+import { keyPriority, requestPriority } from "../queue/priority";
+import { QueueRefusedError } from "../queue/queue-refused-error";
+import { QueuedCall } from "../queue/queued-call";
+import { takeServiceTier } from "../queue/service-tier-body";
+import { queueForCall } from "../queue/settings";
 import { ApiKeyAuth } from "../types";
 
 /** Wait this long for upstream headers before committing a 200 heartbeat. */
@@ -315,16 +321,44 @@ export async function serveVpcRoute(
     once: true,
   });
   // [fork] W18: a provider's model alias reaches the upstream under its own id.
-  const upstream = spec.send(
-    client,
-    parsed.body(upstreamModelId(config.settings, model), config.settings),
-    { signal: abort.signal, contentType: parsed.contentType },
+  const sentBody = parsed.body(
+    upstreamModelId(config.settings, model),
+    config.settings,
+  );
+  const heartbeat = parsed.heartbeat ?? spec.heartbeat;
+  // [fork] W31: wait for a place first if this backend and kind have a queue.
+  const queue = queueForCall(settings, config.settings, spec.kind);
+  const { tier, body } = queue
+    ? takeServiceTier(sentBody)
+    : { tier: undefined, body: sentBody };
+  // The listener above misses a client that left before it was added.
+  if (queue && request.signal.aborted) abort.abort();
+  const call = new QueuedCall({
+    env,
+    ctx,
+    queue,
+    attempt,
+    priority: requestPriority(keyPriority(apiKeyAuth.scopes), tier),
+    keyName: apiKeyAuth.name,
+    label: inFlightLabel(spec.kind, spec.label),
+    waitLimitMs: queue
+      ? 1000 *
+        (heartbeat ? queue.settings.keepaliveWaitS : queue.settings.plainWaitS)
+      : 0,
+    signal: abort.signal,
+  });
+  const upstream = call.run(() =>
+    spec.send(client, body, {
+      signal: abort.signal,
+      contentType: parsed.contentType,
+    }),
   );
 
-  if (!(parsed.heartbeat ?? spec.heartbeat)) {
+  if (!heartbeat) {
     try {
       return await directResponse(await upstream, record, readsReply);
     } catch (err) {
+      if (err instanceof QueueRefusedError) return refused(err, record);
       const message = errorText(err);
       record(502, message);
       return errorBody(502, "upstream_error", message);
@@ -348,6 +382,9 @@ export async function serveVpcRoute(
   clearTimeout(graceTimer.id);
   if (first !== "grace") {
     if ("error" in first) {
+      if (first.error instanceof QueueRefusedError) {
+        return refused(first.error, record);
+      }
       const message = errorText(first.error);
       record(502, message);
       return errorBody(502, "upstream_error", message);
@@ -355,6 +392,7 @@ export async function serveVpcRoute(
     return directResponse(first.response, record, readsReply);
   }
   return heartbeatResponse(
+    call,
     upstream,
     timing.heartbeatMs,
     timing.maxMs ?? IMAGE_MAX_MS,
@@ -371,6 +409,12 @@ type Recorder = (
   errorMessage?: string,
   reply?: Uint8Array,
 ) => void;
+
+/** [fork] W31: the queue refused the call before a 200 was committed. */
+function refused(err: QueueRefusedError, record: Recorder): Response {
+  record(err.status, err.message);
+  return err.toResponse();
+}
 
 /**
  * The upstream answered within the grace period: pass its status through.
@@ -412,6 +456,7 @@ async function directResponse(
  * failure after the commit becomes an OpenAI-style error object.
  */
 function heartbeatResponse(
+  call: QueuedCall,
   upstream: Promise<Response>,
   heartbeatMs: number,
   maxMs: number,
@@ -445,13 +490,18 @@ function heartbeatResponse(
     (async () => {
       const maxTimer: { id?: ReturnType<typeof setTimeout> } = {};
       const timedOut = new Promise<"timeout">((resolve) => {
-        maxTimer.id = setTimeout(() => resolve("timeout"), maxMs);
+        // [fork] W31: not while it waits in the queue; if it is refused, never.
+        void call.sent.then(() => {
+          maxTimer.id = setTimeout(() => resolve("timeout"), maxMs);
+        });
       });
       try {
         const res = await Promise.race([upstream, timedOut]);
         clearTimeout(maxTimer.id);
         stop();
         if (res === "timeout") {
+          // [fork] W31: before the abort, which would count as the client leaving.
+          call.release();
           abort.abort();
           const message = `Upstream did not answer within ${Math.round(maxMs / 1000)} s`;
           record(504, message);
@@ -483,6 +533,14 @@ function heartbeatResponse(
       } catch (err) {
         clearTimeout(maxTimer.id);
         stop();
+        // [fork] W31
+        if (err instanceof QueueRefusedError) {
+          record(err.status, err.message);
+          await writer
+            .write(encoder.encode(JSON.stringify(err.toBody())))
+            .catch(() => {});
+          return;
+        }
         const message = errorText(err);
         // 499: the client closed the stream before the reply was delivered.
         record(abort.signal.aborted ? 499 : 502, message);

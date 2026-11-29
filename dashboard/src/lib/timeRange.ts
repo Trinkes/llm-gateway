@@ -1,4 +1,5 @@
 /** Relative time ranges shared by the dashboard, analytics and explorer. */
+import { fmtDay } from "./format";
 
 export const RANGE_PRESETS = [
   { value: "1h", label: "Last hour", short: "1h", seconds: 3600 },
@@ -68,4 +69,13 @@ export function fillBuckets<T extends { t: number }>(
     out.push(byT.get(t) ?? empty(t));
   }
   return out;
+}
+
+/** A bucket's start on a chart axis: its day, or its time for hourly ones. */
+export function bucketLabel(t: number, bucketSeconds: number): string {
+  if (bucketSeconds >= 86400) return fmtDay(t);
+  return new Date(t * 1000).toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }

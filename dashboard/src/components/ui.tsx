@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Loader2, X } from "lucide-react";
-import React, { ReactNode, useEffect, useRef, useState } from "react";
+import React, { ReactNode, useEffect, useId, useRef, useState } from "react";
 
 type ButtonVariant = "primary" | "secondary" | "danger" | "ghost" | "outline";
 type ButtonSize = "sm" | "md";
@@ -153,9 +153,22 @@ export function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
   );
 }
 
-export function Label({ children }: { children: ReactNode }) {
+// [fork] W31: `htmlFor` ties it to an Input, `id` to a Select's `labelledBy`.
+export function Label({
+  children,
+  id,
+  htmlFor,
+}: {
+  children: ReactNode;
+  id?: string;
+  htmlFor?: string;
+}) {
   return (
-    <label className="mb-1 block text-xs font-medium text-gray-600">
+    <label
+      id={id}
+      htmlFor={htmlFor}
+      className="mb-1 block text-xs font-medium text-gray-600"
+    >
       {children}
     </label>
   );
@@ -175,6 +188,7 @@ export function Select({
   placeholder = "Select…",
   disabled = false,
   className = "",
+  labelledBy,
 }: {
   value: string | string[];
   onChange: (value: string | string[]) => void;
@@ -183,9 +197,12 @@ export function Select({
   placeholder?: string;
   disabled?: boolean;
   className?: string;
+  /** [fork] W31: id of the Label. */
+  labelledBy?: string;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const buttonId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -230,6 +247,9 @@ export function Select({
     <div ref={ref} className={`relative ${className}`}>
       <button
         type="button"
+        id={buttonId}
+        // The button's own text is the value, so it is read after the label.
+        aria-labelledby={labelledBy && `${labelledBy} ${buttonId}`}
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="listbox"
@@ -397,6 +417,7 @@ export function Modal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close"
             className="text-gray-400 hover:text-gray-600"
           >
             <X size={18} />
@@ -425,6 +446,7 @@ export function ConfirmModal({
   cancelLabel = "Cancel",
   tone = "danger",
   loading = false,
+  confirmDisabled = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -435,6 +457,8 @@ export function ConfirmModal({
   cancelLabel?: string;
   tone?: "danger" | "warning" | "primary";
   loading?: boolean;
+  /** [fork] W31: blocks only the confirm button. */
+  confirmDisabled?: boolean;
 }) {
   if (!open) return null;
 
@@ -452,6 +476,7 @@ export function ConfirmModal({
             variant={tone === "danger" ? "danger" : "primary"}
             onClick={onConfirm}
             loading={loading}
+            disabled={confirmDisabled}
           >
             {confirmLabel}
           </Button>

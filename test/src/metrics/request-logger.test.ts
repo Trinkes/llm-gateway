@@ -41,7 +41,7 @@ async function lastRow() {
 
 beforeAll(async () => {
   await env.DB.exec(
-    "CREATE TABLE IF NOT EXISTS request_metrics (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, user_id TEXT, api_key_id TEXT, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, method TEXT NOT NULL, status_code INTEGER NOT NULL, latency_ms INTEGER NOT NULL, tokens_input INTEGER, tokens_output INTEGER, tokens_cached INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER, cost_usd REAL, error_message TEXT, cache_hit INTEGER NOT NULL DEFAULT 0, ttft_ms INTEGER, decode_ms INTEGER, units INTEGER);",
+    "CREATE TABLE IF NOT EXISTS request_metrics (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, user_id TEXT, api_key_id TEXT, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, method TEXT NOT NULL, status_code INTEGER NOT NULL, latency_ms INTEGER NOT NULL, tokens_input INTEGER, tokens_output INTEGER, tokens_cached INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER, cost_usd REAL, error_message TEXT, cache_hit INTEGER NOT NULL DEFAULT 0, ttft_ms INTEGER, decode_ms INTEGER, units INTEGER, queue_binding TEXT, queue_wait_ms INTEGER, queue_priority TEXT, queue_outcome TEXT);",
   );
   await env.DB.exec(
     "CREATE TABLE IF NOT EXISTS model_pricing (provider TEXT NOT NULL, model TEXT NOT NULL, input_per_1m REAL NOT NULL DEFAULT 0, output_per_1m REAL NOT NULL DEFAULT 0, cache_read_per_1m REAL NOT NULL DEFAULT 0, cache_write_per_1m REAL NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (provider, model));",
@@ -54,6 +54,80 @@ beforeEach(async () => {
 });
 
 describe("recordChatRequest", () => {
+  it("stores the attempt's queue result in the direct D1 row", async () => {
+    const a = {
+      ...attempt(),
+      queue: {
+        binding: "IMAGEGEN",
+        waitMs: 2500,
+        priority: "low" as const,
+        outcome: "granted" as const,
+      },
+    };
+    await recordChatRequest(envNoBuffer, a, { statusCode: 200 });
+    expect(await lastRow()).toMatchObject({
+      queue_binding: "IMAGEGEN",
+      queue_wait_ms: 2500,
+      queue_priority: "low",
+      queue_outcome: "granted",
+    });
+  });
+
+  it("writes NULL queue columns without a queue result", async () => {
+    await recordChatRequest(envNoBuffer, attempt(), { statusCode: 200 });
+    expect(await lastRow()).toMatchObject({
+      queue_binding: null,
+      queue_wait_ms: null,
+      queue_priority: null,
+      queue_outcome: null,
+    });
+  });
+
+  it("sends the queue fields to the metrics buffer", async () => {
+    const bodies: unknown[] = [];
+    const fake = {
+      ...env,
+      METRICS_BUFFER: {
+        idFromName: (n: string) => n,
+        get: () => ({
+          fetch: async (_url: string, init: { body: string }) => {
+            bodies.push(JSON.parse(init.body));
+            return new Response("{}");
+          },
+        }),
+      },
+    } as never;
+    await recordChatRequest(
+      fake,
+      {
+        ...attempt(),
+        queue: {
+          binding: "IMAGEGEN",
+          waitMs: 0,
+          priority: "normal",
+          outcome: "timeout",
+        },
+      },
+      { statusCode: 503 },
+    );
+    await recordChatRequest(fake, attempt(), { statusCode: 200 });
+    const [queued, plain] = (
+      bodies as { entries: Record<string, unknown>[] }[]
+    ).map((b) => b.entries[0]);
+    expect(queued).toMatchObject({
+      queue_binding: "IMAGEGEN",
+      queue_wait_ms: 0,
+      queue_priority: "normal",
+      queue_outcome: "timeout",
+    });
+    expect(plain).toMatchObject({
+      queue_binding: null,
+      queue_wait_ms: null,
+      queue_priority: null,
+      queue_outcome: null,
+    });
+  });
+
   it("stores prompt-cache reads and writes as distinct columns plus their sum", async () => {
     await recordChatRequest(envNoBuffer, attempt(), {
       statusCode: 200,
@@ -186,6 +260,32 @@ describe("startAttempt", () => {
     const state = await buffer(org).liveState(org, [], 0, 1);
     return state.inFlight.map((c) => c.id);
   }
+
+  it("keeps a zero wait and reads queue when recording, not at start", async () => {
+    const w = waiter();
+    const a = startAttempt(envNoBuffer, w.ctx, {
+      organizationId: ORG,
+      apiKeyId: null,
+      apiKeyName: null,
+      provider: "openai",
+      model: "gpt-4o",
+      method: "chat",
+    });
+    a.queue = {
+      binding: "CHATGEN",
+      waitMs: 0,
+      priority: "high",
+      outcome: "granted",
+    };
+    await w.settle();
+    await recordChatRequest(envNoBuffer, a, { statusCode: 200 });
+    expect(await lastRow()).toMatchObject({
+      queue_binding: "CHATGEN",
+      queue_wait_ms: 0,
+      queue_priority: "high",
+      queue_outcome: "granted",
+    });
+  });
 
   it("shows the call until its request row is recorded", async () => {
     const org = `org_inflight_${uniq()}`;

@@ -3,6 +3,8 @@ import { createApp } from "./app";
 import { BoxSampler } from "./durable/box-sampler";
 import { MetricsBuffer } from "./durable/metrics-buffer";
 import { RateLimiter } from "./durable/rate-limiter";
+// [fork] W31: priority queue
+import { RequestScheduler } from "./durable/request-scheduler";
 import { ResponseCache } from "./durable/response-cache";
 import { SessionManager } from "./durable/session-manager";
 import { checkUpstreams } from "./health/upstream-health";
@@ -15,6 +17,7 @@ import { EmailingCacheDO } from "@contentgrowth/content-emailing/backend/Emailin
 export { BoxSampler };
 export { MetricsBuffer };
 export { RateLimiter };
+export { RequestScheduler }; // [fork] W31: priority queue
 export { ResponseCache };
 export { SessionManager };
 export { EmailingCacheDO };

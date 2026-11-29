@@ -21,6 +21,8 @@ function entry(over: Partial<InFlightEntry>): InFlightEntry {
     startedAt: 0,
     state: "running",
     position: 0,
+    priority: null,
+    effectivePriority: null,
     elapsedMs: 0,
     ...over,
   };

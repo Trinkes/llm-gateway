@@ -4,6 +4,8 @@ import {
   throughputRowsSql,
   type ThroughputRequest,
 } from "../live/throughput";
+import type { Priority } from "../queue/priority";
+import type { QueueOutcome } from "../queue/types";
 import {
   createInFlightTable,
   endInFlight,
@@ -32,6 +34,11 @@ export interface BufferedMetric {
   ttft_ms: number | null;
   decode_ms: number | null;
   units?: number | null; // [fork] W17
+  // [fork] W31: optional, an older Worker does not send them.
+  queue_binding?: string | null;
+  queue_wait_ms?: number | null;
+  queue_priority?: Priority | null;
+  queue_outcome?: QueueOutcome | null;
 }
 
 interface MetricRow {
@@ -55,6 +62,10 @@ interface MetricRow {
   ttft_ms: number | null;
   decode_ms: number | null;
   units: number | null; // [fork] W17
+  queue_binding: string | null; // [fork] W31
+  queue_wait_ms: number | null;
+  queue_priority: Priority | null;
+  queue_outcome: QueueOutcome | null;
 }
 
 /** [fork] W24: what the Live snapshot reads from the buffer in one call. */
@@ -102,7 +113,11 @@ export class MetricsBuffer extends DurableObject {
         cache_hit INTEGER NOT NULL DEFAULT 0,
         ttft_ms INTEGER,
         decode_ms INTEGER,
-        units INTEGER
+        units INTEGER,
+        queue_binding TEXT,
+        queue_wait_ms INTEGER,
+        queue_priority TEXT,
+        queue_outcome TEXT
       )`,
     );
     // In-place migration for DO shards created before the distinct cache
@@ -134,6 +149,20 @@ export class MetricsBuffer extends DurableObject {
       this.ctx.storage.sql.exec(
         "ALTER TABLE metrics_buffer ADD COLUMN units INTEGER",
       );
+    }
+    // [fork] W31: shards created before the queue columns; keeps their rows.
+    const queueCols: Array<[string, string]> = [
+      ["queue_binding", "TEXT"],
+      ["queue_wait_ms", "INTEGER"],
+      ["queue_priority", "TEXT"],
+      ["queue_outcome", "TEXT"],
+    ];
+    for (const [col, type] of queueCols) {
+      if (!names.has(col)) {
+        this.ctx.storage.sql.exec(
+          `ALTER TABLE metrics_buffer ADD COLUMN ${col} ${type}`,
+        );
+      }
     }
     createInFlightTable(this.ctx.storage.sql); // [fork] W24
     this.schemaReady = true;
@@ -177,8 +206,9 @@ export class MetricsBuffer extends DurableObject {
           (id, organization_id, api_key_id, timestamp, provider, model, method,
            status_code, latency_ms, tokens_input, tokens_output, tokens_cached,
            tokens_cache_read, tokens_cache_write,
-           cost_usd, error_message, cache_hit, ttft_ms, decode_ms, units)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           cost_usd, error_message, cache_hit, ttft_ms, decode_ms, units,
+           queue_binding, queue_wait_ms, queue_priority, queue_outcome)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         e.organization_id.concat("_", String(Math.random())),
         e.organization_id,
         e.api_key_id,
@@ -199,6 +229,10 @@ export class MetricsBuffer extends DurableObject {
         e.ttft_ms ?? null,
         e.decode_ms ?? null,
         e.units ?? null,
+        e.queue_binding ?? null,
+        e.queue_wait_ms ?? null,
+        e.queue_priority ?? null,
+        e.queue_outcome ?? null,
       );
       accepted++;
     }
@@ -215,7 +249,8 @@ export class MetricsBuffer extends DurableObject {
         `SELECT id, organization_id, api_key_id, timestamp, provider, model, method,
                 status_code, latency_ms, tokens_input, tokens_output, tokens_cached,
                 tokens_cache_read, tokens_cache_write,
-                cost_usd, error_message, cache_hit, ttft_ms, decode_ms, units
+                cost_usd, error_message, cache_hit, ttft_ms, decode_ms, units,
+                queue_binding, queue_wait_ms, queue_priority, queue_outcome
          FROM metrics_buffer ORDER BY timestamp LIMIT 1000`,
       )
       .toArray() as unknown as Record<string, unknown>[];
@@ -230,8 +265,9 @@ export class MetricsBuffer extends DurableObject {
             (id, organization_id, user_id, api_key_id, timestamp, provider, model, method,
              status_code, latency_ms, tokens_input, tokens_output, tokens_cached,
              tokens_cache_read, tokens_cache_write,
-             cost_usd, error_message, cache_hit, ttft_ms, decode_ms, units)
-           VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             cost_usd, error_message, cache_hit, ttft_ms, decode_ms, units,
+             queue_binding, queue_wait_ms, queue_priority, queue_outcome)
+           VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).bind(
           (r as unknown as MetricRow).id,
           (r as unknown as MetricRow).organization_id,
@@ -253,6 +289,10 @@ export class MetricsBuffer extends DurableObject {
           (r as unknown as MetricRow).ttft_ms,
           (r as unknown as MetricRow).decode_ms,
           (r as unknown as MetricRow).units,
+          (r as unknown as MetricRow).queue_binding,
+          (r as unknown as MetricRow).queue_wait_ms,
+          (r as unknown as MetricRow).queue_priority,
+          (r as unknown as MetricRow).queue_outcome,
         ),
       );
     }

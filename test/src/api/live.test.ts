@@ -51,7 +51,7 @@ async function get(bindings: Record<string, unknown>) {
 
 beforeAll(async () => {
   await env.DB.exec(
-    "CREATE TABLE IF NOT EXISTS request_metrics (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, user_id TEXT, api_key_id TEXT, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, method TEXT NOT NULL, status_code INTEGER NOT NULL, latency_ms INTEGER NOT NULL, tokens_input INTEGER, tokens_output INTEGER, tokens_cached INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER, cost_usd REAL, error_message TEXT, cache_hit INTEGER NOT NULL DEFAULT 0, ttft_ms INTEGER, decode_ms INTEGER, units INTEGER);",
+    "CREATE TABLE IF NOT EXISTS request_metrics (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, user_id TEXT, api_key_id TEXT, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, method TEXT NOT NULL, status_code INTEGER NOT NULL, latency_ms INTEGER NOT NULL, tokens_input INTEGER, tokens_output INTEGER, tokens_cached INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER, cost_usd REAL, error_message TEXT, cache_hit INTEGER NOT NULL DEFAULT 0, ttft_ms INTEGER, decode_ms INTEGER, units INTEGER, queue_binding TEXT, queue_wait_ms INTEGER, queue_priority TEXT, queue_outcome TEXT);",
   );
   await env.DB.exec(
     "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, emailVerified INTEGER NOT NULL, image TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);",
@@ -251,6 +251,143 @@ describe("GET /api/live", () => {
       },
     ]);
     await buffer.endCalls(["call_live"]);
+  });
+
+  // [fork] W31
+  describe("gateway queue", () => {
+    const entry = (over: Record<string, unknown>) => ({
+      binding: "SDCPP",
+      kind: "image",
+      keyName: null,
+      model: "qwen",
+      label: "Image generation",
+      state: "running",
+      priority: "normal",
+      effectivePriority: "normal",
+      position: 0,
+      arrivedAt: 0,
+      grantedAt: 0,
+      ...over,
+    });
+
+    function schedulerWith(state: () => Promise<unknown>) {
+      return { idFromName: (n: string) => n, get: () => ({ state }) };
+    }
+
+    it("joins the scheduler's state to the calls and lists live queues", async () => {
+      const buffer = env.METRICS_BUFFER.get(
+        env.METRICS_BUFFER.idFromName(metricsBufferName(ORG)),
+      );
+      const startedAt = Date.now() - 5_000;
+      for (const id of ["q_run", "q_wait"]) {
+        await buffer.startCall({
+          id,
+          provider: "local-m5-image",
+          model: "qwen",
+          kind: "image",
+          label: "Image generation",
+          keyName: null,
+          startedAt: id === "q_run" ? startedAt : startedAt + 1,
+        });
+      }
+      const spy = vi.spyOn(env.DB, "batch");
+      const { body } = await get({
+        REQUEST_SCHEDULER: schedulerWith(async () => ({
+          queues: [
+            {
+              binding: "SDCPP",
+              kind: "image",
+              limit: 1,
+              running: 1,
+              waiting: 1,
+              held: 1,
+            },
+            {
+              binding: "TTS",
+              kind: "speech",
+              limit: 2,
+              running: 0,
+              waiting: 0,
+              held: 0,
+            },
+          ],
+          entries: [
+            entry({ id: "q_run", priority: "high", effectivePriority: "high" }),
+            entry({
+              id: "q_wait",
+              state: "waiting",
+              position: 1,
+              priority: "low",
+              effectivePriority: "normal",
+            }),
+            entry({ id: "q_held_only", state: "held" }),
+          ],
+        })),
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+      expect(
+        body.snapshot.inFlight.map((e) => [
+          e.id,
+          e.state,
+          e.position,
+          e.priority,
+          e.effectivePriority,
+        ]),
+      ).toEqual([
+        ["q_run", "running", 0, "high", "high"],
+        ["q_wait", "queued", 1, "low", "normal"],
+      ]);
+      expect(body.snapshot.queues).toEqual([
+        {
+          binding: "SDCPP",
+          kind: "image",
+          label: "Image",
+          limit: 1,
+          running: 1,
+          waiting: 1,
+          held: 1,
+        },
+      ]);
+      await buffer.endCalls(["q_run", "q_wait"]);
+    });
+
+    it("keeps everything else when the scheduler fails", async () => {
+      const spy = vi.spyOn(env.DB, "batch");
+      const { res, body } = await get({
+        VPC_BINDINGS: `HALOGEN:${ORG}`,
+        REQUEST_SCHEDULER: schedulerWith(async () => {
+          throw new Error("scheduler down");
+        }),
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+      expect(res.status).toBe(200);
+      expect(body.snapshot.queues).toBeNull();
+      expect(body.snapshot.throughput).toHaveLength(60);
+      expect(body.snapshot.lastRequest?.id).toBe("req_live_new");
+    });
+
+    it("has no queue lines when nothing is live, and null without the binding", async () => {
+      const idle = await get({
+        REQUEST_SCHEDULER: schedulerWith(async () => ({
+          queues: [
+            {
+              binding: "SDCPP",
+              kind: "image",
+              limit: 1,
+              running: 0,
+              waiting: 0,
+              held: 0,
+            },
+          ],
+          entries: [],
+        })),
+      });
+      expect(idle.body.snapshot.queues).toEqual([]);
+      const missing = await get({ REQUEST_SCHEDULER: undefined });
+      expect(missing.body.snapshot.queues).toBeNull();
+    });
   });
 
   it("shows nothing in flight when the buffer is missing or fails", async () => {

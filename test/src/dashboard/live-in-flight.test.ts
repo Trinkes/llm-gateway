@@ -11,7 +11,10 @@ import {
   busyBands,
   fmtElapsed,
   inFlightCounts,
+  entryPriorityText,
   inFlightState,
+  priorityText,
+  queueLine,
 } from "../../../dashboard/src/lib/liveInFlight";
 import { modelColor } from "../../../dashboard/src/lib/liveModels";
 import { describe, expect, it } from "vitest";
@@ -28,6 +31,8 @@ function entry(over: Partial<InFlightEntry> = {}): InFlightEntry {
     startedAt: 0,
     state: "running",
     position: 0,
+    priority: null,
+    effectivePriority: null,
     elapsedMs: 0,
     ...over,
   };
@@ -95,7 +100,7 @@ describe("backendActivity and backendHealth", () => {
     });
     expect(
       backendActivity(backend({ activity: "queued", running: 1, queued: 2 })),
-    ).toEqual({ tone: "amber", text: "1 in progress · 2 in image queue" });
+    ).toEqual({ tone: "amber", text: "1 in progress · 2 in gateway queue" });
     expect(backendHealth(backend({ health: "ok" })).tone).toBe("green");
     expect(backendHealth(backend({ health: "down" })).text).toBe("Down");
     expect(backendHealth(backend()).text).toBe("Not checked");
@@ -181,5 +186,48 @@ describe("busyBands", () => {
       ["tts|speech", "tts · Speech", 5_000, 9_000],
     ]);
     expect(busyBands([], [], 10, 0)).toEqual([]);
+  });
+});
+
+describe("priorityText", () => {
+  it("shows both levels only when waiting raised one", () => {
+    expect(priorityText("low", "normal")).toBe("low → normal");
+    expect(priorityText("high", "high")).toBe("high");
+    expect(entryPriorityText(entry())).toBe("—");
+    expect(
+      entryPriorityText(
+        entry({ priority: "low", effectivePriority: "normal" }),
+      ),
+    ).toBe("low → normal");
+  });
+});
+
+describe("queueLine", () => {
+  const q = {
+    binding: "IMAGEGEN",
+    kind: "image",
+    label: "Image",
+    limit: 1,
+    running: 0,
+    waiting: 2,
+    held: 1,
+  };
+  it("counts places as running plus held", () => {
+    expect(queueLine(q)).toBe(
+      "IMAGEGEN · Image — 1/1 places · 2 waiting · 1 held after a disconnect",
+    );
+  });
+  it("leaves out held when nothing is held", () => {
+    expect(queueLine({ ...q, running: 1, held: 0 })).toBe(
+      "IMAGEGEN · Image — 1/1 places · 2 waiting",
+    );
+  });
+});
+
+describe("busyBands with queued calls", () => {
+  it("skips a call that is still queued", () => {
+    expect(
+      busyBands([], [entry({ state: "queued", position: 1 })], 10, 9_000),
+    ).toEqual([]);
   });
 });

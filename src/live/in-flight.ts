@@ -3,6 +3,8 @@
 // starts (request-logger.ts `startAttempt`) and the request row that ends it
 // removes it again, both in the org's MetricsBuffer DO.
 import { kindInfo, type KindUnit } from "../metrics/request-kinds";
+import type { Priority } from "../queue/priority";
+import type { SchedulerState } from "../queue/types";
 
 /** One call as the MetricsBuffer stores it. */
 export interface InFlightCall {
@@ -22,26 +24,23 @@ export interface InFlightCall {
 export interface InFlightEntry extends InFlightCall {
   /** The kind's unit (request-kinds.ts), so the dashboard names no kind. */
   unit: KindUnit;
-  /** `queued` only for kinds whose backend serves one call at a time. */
+  /** `queued` only while the gateway's scheduler holds the call back. */
   state: "running" | "queued";
-  /** 0 for the call being served; n for the n-th call waiting behind it. */
+  /** 0 unless queued; then the scheduler's 1-based place in the grant order. */
   position: number;
+  /** [fork] W31: null for a call that is not in the scheduler. */
+  priority: Priority | null;
+  /** [fork] W31: the level waiting has raised it to; null like `priority`. */
+  effectivePriority: Priority | null;
   elapsedMs: number;
 }
 
 /**
- * Kinds whose backend serves one call at a time (sd-cpp renders one image,
- * generation or edit, at a time), so every call after the first on the same
- * provider is waiting. Other backends run calls in parallel or report their
- * own queue (llama.cpp's `/health`, W11).
- */
-export const SERIAL_KINDS: ReadonlySet<string> = new Set(["image"]);
-
-/**
  * A call older than this is treated as lost (its Worker died before writing
- * the request row) and no longer shown. Above the image route's 600 s cap.
+ * the request row) and no longer shown. [fork] W31: an image can wait up to
+ * 15 minutes in the gateway queue and then run for 10.
  */
-export const IN_FLIGHT_MAX_AGE_MS = 15 * 60_000;
+export const IN_FLIGHT_MAX_AGE_MS = 30 * 60_000;
 
 /** An ended call's tombstone is kept this long so a late start is ignored. */
 export const IN_FLIGHT_TOMBSTONE_MS = 5 * 60_000;
@@ -52,29 +51,29 @@ export function inFlightLabel(kind: string, label?: string): string {
 }
 
 /**
- * Calls oldest first, with their running/queued state and elapsed time at
- * `nowMs`. Calls of a serial kind queue per provider in start order.
+ * Calls oldest first, with their state and elapsed time at `nowMs`. [fork]
+ * W31: the scheduler's entries (joined by id) say which calls wait, in what
+ * order, and at which priority. Without them every call is running.
  */
 export function inFlightEntries(
   calls: InFlightCall[],
   nowMs: number,
+  scheduler: SchedulerState | null,
 ): InFlightEntry[] {
-  const sorted = [...calls].sort(
-    (a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id),
-  );
-  const ahead = new Map<string, number>();
-  return sorted.map((call) => {
-    let position = 0;
-    if (SERIAL_KINDS.has(call.kind)) {
-      position = ahead.get(call.provider) ?? 0;
-      ahead.set(call.provider, position + 1);
-    }
-    return {
-      ...call,
-      unit: kindInfo(call.kind).unit,
-      state: position === 0 ? "running" : "queued",
-      position,
-      elapsedMs: Math.max(0, nowMs - call.startedAt),
-    };
-  });
+  const scheduled = new Map(scheduler?.entries.map((e) => [e.id, e]));
+  return [...calls]
+    .sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id))
+    .map((call) => {
+      const s = scheduled.get(call.id);
+      const waiting = s?.state === "waiting";
+      return {
+        ...call,
+        unit: kindInfo(call.kind).unit,
+        state: waiting ? "queued" : "running",
+        position: waiting ? s.position : 0,
+        priority: s?.priority ?? null,
+        effectivePriority: s?.effectivePriority ?? null,
+        elapsedMs: Math.max(0, nowMs - call.startedAt),
+      };
+    });
 }

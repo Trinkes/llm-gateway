@@ -11,6 +11,8 @@ export interface ApiKeyView {
     spendCapUsd?: number;
     ipAllowlist?: string[];
     defaultProvider?: string;
+    /** [fork] W31: absent means normal. */
+    priority?: Priority;
   };
   createdAt: number;
   expiresAt: number | null;
@@ -200,6 +202,10 @@ export interface KeyKindUsage extends KindInfo {
   units: number;
 }
 
+// [fork] W31: mirror src/queue/priority.ts and src/queue/types.ts.
+export type Priority = "high" | "normal" | "low";
+export type QueueOutcome = "granted" | "timeout" | "full" | "left" | "bypassed";
+
 export interface RequestRow {
   id: string;
   api_key_id: string | null;
@@ -222,6 +228,11 @@ export interface RequestRow {
   decode_ms?: number | null;
   /** [fork] W17: count of the kind's own unit (images); null for token kinds. */
   units?: number | null;
+  /** [fork] W31: the call's gateway queue result; null without a queue. */
+  queue_binding?: string | null;
+  queue_wait_ms?: number | null;
+  queue_priority?: Priority | null;
+  queue_outcome?: QueueOutcome | null;
   /** [fork] W17: unit and label of `method`, attached by the API. */
   kind_unit: KindUnit;
   kind_label: string;
@@ -286,6 +297,8 @@ export interface LiveSnapshot {
   inFlight: InFlightEntry[];
   /** [fork] W24: one status line per vpc provider. */
   backends: BackendStatus[];
+  /** [fork] W31: queues with a live call; null when the scheduler is unreadable. */
+  queues: Array<QueueSummary & { label: string }> | null;
 }
 
 // [fork] W24: in-flight calls and backend status (mirror src/live/in-flight.ts
@@ -301,10 +314,13 @@ export interface InFlightEntry {
   unit: KindUnit;
   /** Epoch ms. */
   startedAt: number;
-  /** `queued` only where the backend serves one call at a time. */
+  /** `queued` only while the gateway's scheduler holds the call back. */
   state: "running" | "queued";
-  /** 0 for the call being served; n for the n-th call waiting behind it. */
+  /** 0 unless queued; then the scheduler's 1-based place. */
   position: number;
+  /** [fork] W31: null for a call that is not in the scheduler. */
+  priority: Priority | null;
+  effectivePriority: Priority | null;
   elapsedMs: number;
 }
 
@@ -601,4 +617,103 @@ export async function liveAt(requestId: string): Promise<SampleAt | null> {
     `/api/live/at?request=${encodeURIComponent(requestId)}`,
   );
   return body.sample;
+}
+
+// [fork] W31: the queues API (mirrors src/queue/settings.ts,
+// src/queue/types.ts, src/metrics/queue-history.ts and src/api/queues.ts).
+export interface QueueSettings {
+  limit: number;
+  maxWaiting: number;
+  keepaliveWaitS: number;
+  plainWaitS: number;
+  levelUpS: number;
+  holdS: number;
+}
+
+/** What is saved: `limit` and any optional field that was set. */
+export type QueueInput = Pick<QueueSettings, "limit"> & Partial<QueueSettings>;
+
+export interface ConfiguredQueue {
+  binding: string;
+  kind: string;
+  /** Save time in ms. */
+  revision: number;
+  input: QueueInput;
+  /** With defaults filled in. */
+  settings: QueueSettings;
+}
+
+/** GET /api/queues */
+export interface QueuesResponse {
+  queues: Array<ConfiguredQueue & { allowed: boolean }>;
+  /** Allowed bindings, even those without a provider. */
+  bindings: Array<{ binding: string; providers: string[] }>;
+  kinds: Array<KindInfo & { defaults: Omit<QueueSettings, "limit"> }>;
+}
+
+/** PUT /api/queues/:binding/:kind */
+export interface PutQueueResponse {
+  queue: ConfiguredQueue;
+}
+
+export interface QueueSummary {
+  binding: string;
+  kind: string;
+  limit: number;
+  running: number;
+  waiting: number;
+  held: number;
+}
+
+export interface SchedulerEntry {
+  id: string;
+  binding: string;
+  kind: string;
+  keyName: string | null;
+  model: string;
+  label: string;
+  state: "running" | "waiting" | "held";
+  priority: Priority;
+  effectivePriority: Priority;
+  /** 0 unless waiting, then 1-based. */
+  position: number;
+  arrivedAt: number;
+  grantedAt: number | null;
+}
+
+export interface SchedulerState {
+  queues: QueueSummary[];
+  entries: SchedulerEntry[];
+}
+
+/** GET /api/queues/live; null when the scheduler cannot be read. */
+export interface QueueLiveResponse {
+  state: SchedulerState | null;
+}
+
+export interface QueueStats {
+  calls: number;
+  granted: number;
+  timeout: number;
+  full: number;
+  left: number;
+  bypassed: number;
+  /** Granted calls only; null without any. */
+  waitAvgMs: number | null;
+  waitP95Ms: number | null;
+}
+
+/** GET /api/queues/:binding/:kind/history?from=&to= (unix seconds) */
+export interface QueueHistory {
+  start: number;
+  end: number;
+  bucketSeconds: number;
+  totals: QueueStats;
+  series: Array<QueueStats & { t: number }>;
+  byPriority: Array<QueueStats & { priority: Priority }>;
+  byKey: Array<
+    QueueStats & { apiKeyId: string | null; keyName: string | null }
+  >;
+  /** Newest 10. */
+  recent: RequestRow[];
 }

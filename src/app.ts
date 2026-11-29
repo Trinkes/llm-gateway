@@ -9,6 +9,7 @@ import { metricsRouter } from "./api/metrics";
 import { playgroundRouter } from "./api/playground";
 import { powerRouter } from "./api/power";
 import { providerConfigRouter } from "./api/provider-config";
+import { queuesRouter } from "./api/queues";
 import { teamRouter } from "./api/team";
 import { tenantRouter } from "./api/tenant";
 import { usageRouter } from "./api/usage";
@@ -166,6 +167,22 @@ export function createApp(): Hono<AppBindings> {
     adminWriteGuard,
   );
   app.route("/api/power", powerRouter);
+
+  // [fork] W31: gateway queues (Queues page). Reads member+, writes owner/admin
+  // (adminWriteGuard here, requireAdmin in the router).
+  app.use(
+    "/api/queues",
+    sessionAuthMiddleware,
+    requireOrgMember,
+    adminWriteGuard,
+  );
+  app.use(
+    "/api/queues/*",
+    sessionAuthMiddleware,
+    requireOrgMember,
+    adminWriteGuard,
+  );
+  app.route("/api/queues", queuesRouter);
 
   // [fork] W24: the tenant's audit log (Audit page), owner/admin only.
   app.use(

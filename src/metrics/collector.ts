@@ -2,6 +2,8 @@ import {
   metricsBufferName,
   type BufferedMetric,
 } from "../durable/metrics-buffer";
+import type { Priority } from "../queue/priority";
+import type { QueueOutcome } from "../queue/types";
 import { newUuid, nowSeconds } from "../utils/crypto";
 
 export interface MetricDraft {
@@ -25,6 +27,11 @@ export interface MetricDraft {
   decode_ms?: number | null;
   /** [fork] W17: count of the kind's own unit when it is not tokens. */
   units?: number | null;
+  /** [fork] W31: what happened to the call in its gateway queue. */
+  queue_binding?: string | null;
+  queue_wait_ms?: number | null;
+  queue_priority?: Priority | null;
+  queue_outcome?: QueueOutcome | null;
   /** [fork] W24: the in-flight call this row ends (not stored in the row). */
   in_flight_id?: string | null;
 }
@@ -50,6 +57,10 @@ function normalize(draft: MetricDraft): BufferedMetric {
     ttft_ms: draft.ttft_ms ?? null,
     decode_ms: draft.decode_ms ?? null,
     units: draft.units ?? null,
+    queue_binding: draft.queue_binding ?? null,
+    queue_wait_ms: draft.queue_wait_ms ?? null,
+    queue_priority: draft.queue_priority ?? null,
+    queue_outcome: draft.queue_outcome ?? null,
   };
 }
 
@@ -59,8 +70,9 @@ async function insertDirect(env: Env, row: BufferedMetric): Promise<void> {
       (id, organization_id, user_id, api_key_id, timestamp, provider, model, method,
        status_code, latency_ms, tokens_input, tokens_output, tokens_cached,
        tokens_cache_read, tokens_cache_write,
-       cost_usd, error_message, cache_hit, ttft_ms, decode_ms, units)
-     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       cost_usd, error_message, cache_hit, ttft_ms, decode_ms, units,
+       queue_binding, queue_wait_ms, queue_priority, queue_outcome)
+     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       `${row.organization_id}_${newUuid().replace(/-/g, "")}`,
@@ -83,6 +95,10 @@ async function insertDirect(env: Env, row: BufferedMetric): Promise<void> {
       row.ttft_ms,
       row.decode_ms,
       row.units,
+      row.queue_binding,
+      row.queue_wait_ms,
+      row.queue_priority,
+      row.queue_outcome,
     )
     .run();
 }

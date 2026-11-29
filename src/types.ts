@@ -1,5 +1,6 @@
 import { AppAuth } from "./auth/setup";
 import { TenantSettings } from "./db/tenant";
+import type { Priority } from "./queue/priority";
 
 export interface ApiKeyScopes {
   providers?: string[];
@@ -8,6 +9,8 @@ export interface ApiKeyScopes {
   ipAllowlist?: string[];
   /** Optional: bind the key to a single provider (bare model ids use it). */
   defaultProvider?: string;
+  // [fork] W31: default and maximum call priority; missing means normal.
+  priority?: Priority;
 }
 
 export interface ApiKeyAuth {

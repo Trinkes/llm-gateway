@@ -195,7 +195,7 @@ export function LivePage() {
         models={snapshot.models}
         bucketS={BUCKET_S}
       />
-      <LiveInFlightCard entries={snapshot.inFlight} />
+      <LiveInFlightCard entries={snapshot.inFlight} queues={snapshot.queues} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <LiveBusyCard models={snapshot.models} domain={domain} />

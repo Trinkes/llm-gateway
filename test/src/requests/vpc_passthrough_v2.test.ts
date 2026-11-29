@@ -1,7 +1,8 @@
 // [fork] W20: image edits, transcriptions, speech and systemone over a vpc
 // provider. The shared flow (policy, rate limit, heartbeat) is covered by
 // image_generations_v2.test.ts; these tests cover what each route adds.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { alwaysWaiting, fakeScheduler, REFUSED } from "./fake-scheduler";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getProviderConfig } from "~/src/llm/credential-store";
 import type { DecryptedProviderConfig } from "~/src/llm/credential-store";
 import { checkRateLimits, settleTokenUsage } from "~/src/llm/rate-limit";
@@ -1047,5 +1048,224 @@ describe("imageEditsV2", () => {
     expect(res.status).toBe(200);
     expect(body.startsWith(" ")).toBe(true);
     expect(body.trim()).toBe('{"data":[]}');
+  });
+});
+
+// [fork] W31
+describe("vpc routes with a queue", () => {
+  const highKey = {
+    ...auth,
+    name: "laptop",
+    scopes: { priority: "high" },
+  } as unknown as ApiKeyAuth;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mockGetProviderConfig.mockResolvedValue(box({ imageEdits: true }));
+    tenant.settings = Object.fromEntries(
+      ["image", "transcription", "speech", "decision"].map((kind) => [
+        `queue:BOX:${kind}`,
+        { revision: 1, limit: 1, keepaliveWaitS: 12, plainWaitS: 7 },
+      ]),
+    );
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  type Route = typeof imageEditsV2;
+
+  function call(
+    route: Route,
+    request: Request,
+    scheduler: ReturnType<typeof fakeScheduler>,
+    fetcher: { fetch: unknown },
+  ) {
+    const env = { ...envWith(fetcher), REQUEST_SCHEDULER: scheduler.namespace };
+    return route({
+      request,
+      env: env as unknown as Env,
+      apiKeyAuth: highKey,
+      ctx,
+    });
+  }
+
+  const edit = (extra: Record<string, string> = {}) =>
+    formRequest("/v1/images/edits", {
+      model: "local-box/klein",
+      prompt: "x",
+      image: png(),
+      ...extra,
+    });
+  const transcribe = () =>
+    formRequest("/v1/audio/transcriptions", {
+      model: "local-box/asr",
+      file: wav(),
+    });
+  const speak = (extra: object = {}) =>
+    jsonRequest("/v1/audio/speech", {
+      model: "local-box/voice",
+      input: "x",
+      ...extra,
+    });
+  const decide = (extra: object = {}) =>
+    jsonRequest("/v1/systemone", {
+      model: "local-box/decider",
+      state: "x",
+      ...extra,
+    });
+
+  it.each<[string, Route, () => Request, string, string]>([
+    ["edits", imageEditsV2, edit, "image", "Image edit"],
+    [
+      "transcriptions",
+      audioTranscriptionsV2,
+      transcribe,
+      "transcription",
+      "Transcription",
+    ],
+    ["speech", audioSpeechV2, speak, "speech", "Speech"],
+    ["decisions", systemoneV2, decide, "decision", "Decision"],
+  ])(
+    "queues %s under their kind and label",
+    async (_, route, request, kind, label) => {
+      const scheduler = fakeScheduler();
+
+      const res = await call(route, request(), scheduler, binding());
+      expect(await res.text()).toBe('{"ok":true}');
+      await settled();
+
+      expect(scheduler.acquire.mock.calls[0][0]).toMatchObject({
+        binding: "BOX",
+        kind,
+        label,
+        priority: "high",
+        keyName: "laptop",
+      });
+      scheduler.expectEndings({ release: 1 });
+      expect(mockRecord).toHaveBeenCalledTimes(1);
+      expect(mockRecord.mock.calls[0][1].queue).toMatchObject({
+        binding: "BOX",
+        outcome: "granted",
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it.each([
+    ["granted", () => fakeScheduler()],
+    ["bypassed", () => fakeScheduler(() => Promise.reject(new Error("down")))],
+  ])(
+    "uses a form's service_tier and removes it when %s",
+    async (outcome, makeScheduler) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const scheduler = makeScheduler();
+      const fetcher = binding();
+
+      await call(
+        imageEditsV2,
+        edit({ service_tier: "flex" }),
+        scheduler,
+        fetcher,
+      );
+      await settled();
+
+      expect(scheduler.acquire.mock.calls[0][0].priority).toBe("low");
+      expect(mockRecord.mock.calls[0][1].queue).toMatchObject({ outcome });
+      const sent = fetcher.fetch.mock.calls[0][1].body as FormData;
+      expect(sent.has("service_tier")).toBe(false);
+      expect(sent.get("model")).toBe("klein");
+      expect((sent.get("image") as File).name).toBe("a.png");
+    },
+  );
+
+  it.each<[string, Route, () => Request]>([
+    ["speech", audioSpeechV2, () => speak({ service_tier: "default" })],
+    ["decisions", systemoneV2, () => decide({ service_tier: "default" })],
+  ])("uses the service_tier of %s and removes it", async (_, route, make) => {
+    const scheduler = fakeScheduler();
+    const fetcher = binding();
+
+    await call(route, make(), scheduler, fetcher);
+
+    expect(scheduler.acquire.mock.calls[0][0].priority).toBe("normal");
+    expect(JSON.parse(fetcher.fetch.mock.calls[0][1].body)).not.toHaveProperty(
+      "service_tier",
+    );
+  });
+
+  it("sends a form's service_tier on and makes no RPC without a queue", async () => {
+    tenant.settings = {};
+    const scheduler = fakeScheduler();
+    const fetcher = binding();
+
+    await call(
+      imageEditsV2,
+      edit({ service_tier: "flex" }),
+      scheduler,
+      fetcher,
+    );
+    await settled();
+
+    const sent = fetcher.fetch.mock.calls[0][1].body as FormData;
+    expect(sent.get("service_tier")).toBe("flex");
+    expect(scheduler.acquire).not.toHaveBeenCalled();
+    scheduler.expectEndings({});
+  });
+
+  it.each<[string, Route, () => Request, number]>([
+    ["edits wait keepaliveWaitS", imageEditsV2, edit, 12_000],
+    [
+      "transcriptions wait keepaliveWaitS",
+      audioTranscriptionsV2,
+      transcribe,
+      12_000,
+    ],
+    ["speech waits plainWaitS", audioSpeechV2, speak, 7_000],
+    ["decisions wait plainWaitS", systemoneV2, decide, 7_000],
+  ])("%s", async (_, route, request, limitMs) => {
+    const scheduler = fakeScheduler(alwaysWaiting);
+    const fetcher = binding();
+
+    const reply = call(route, request(), scheduler, fetcher);
+    await scheduler.asked;
+    await vi.advanceTimersByTimeAsync(limitMs - 1);
+    expect(mockRecord).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+
+    const res = await reply;
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Retry-After")).toBe("30");
+    expect(await res.json()).toEqual({ error: REFUSED.timeout });
+    expect(fetcher.fetch).not.toHaveBeenCalled();
+    await settled();
+    expect(mockRecord).toHaveBeenCalledTimes(1);
+    expect(mockRecord.mock.calls[0][2]).toMatchObject({
+      statusCode: 503,
+      costUsd: 0,
+      errorMessage: REFUSED.timeout.message,
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("releases its place when a buffered reply fails", async () => {
+    const scheduler = fakeScheduler();
+    const broken = new Response(
+      new ReadableStream({
+        pull: (controller) => controller.error(new Error("reset")),
+      }),
+    );
+
+    const res = await call(
+      audioTranscriptionsV2,
+      transcribe(),
+      scheduler,
+      binding(broken),
+    );
+
+    expect(res.status).toBe(502);
+    scheduler.expectEndings({ release: 1 });
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

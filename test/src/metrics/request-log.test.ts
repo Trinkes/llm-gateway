@@ -44,6 +44,12 @@ interface SeedRow {
   errorMessage?: string | null;
   kind?: string;
   units?: number | null;
+  queue?: {
+    binding: string;
+    waitMs: number;
+    priority: string;
+    outcome: string;
+  };
 }
 
 async function seed(rows: SeedRow[]) {
@@ -53,8 +59,9 @@ async function seed(rows: SeedRow[]) {
         `INSERT INTO request_metrics
            (id, organization_id, user_id, api_key_id, timestamp, provider, model, method,
             status_code, latency_ms, tokens_input, tokens_output, tokens_cache_read,
-            tokens_cache_write, cost_usd, error_message, cache_hit, units)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 120, 10, 5, ?, ?, 0.001, ?, ?, ?)`,
+            tokens_cache_write, cost_usd, error_message, cache_hit, units,
+            queue_binding, queue_wait_ms, queue_priority, queue_outcome)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 120, 10, 5, ?, ?, 0.001, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         r.id,
         r.organizationId ?? ORG,
@@ -70,6 +77,10 @@ async function seed(rows: SeedRow[]) {
         r.errorMessage ?? null,
         r.cacheHit ?? 0,
         r.units ?? null,
+        r.queue?.binding ?? null,
+        r.queue?.waitMs ?? null,
+        r.queue?.priority ?? null,
+        r.queue?.outcome ?? null,
       ),
     ),
   );
@@ -111,7 +122,7 @@ async function list(extra: Record<string, string> = {}) {
 
 beforeAll(async () => {
   await env.DB.exec(
-    "CREATE TABLE IF NOT EXISTS request_metrics (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, user_id TEXT, api_key_id TEXT, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, method TEXT NOT NULL, status_code INTEGER NOT NULL, latency_ms INTEGER NOT NULL, tokens_input INTEGER, tokens_output INTEGER, tokens_cached INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER, cost_usd REAL, error_message TEXT, cache_hit INTEGER NOT NULL DEFAULT 0, ttft_ms INTEGER, decode_ms INTEGER, units INTEGER);",
+    "CREATE TABLE IF NOT EXISTS request_metrics (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, user_id TEXT, api_key_id TEXT, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, method TEXT NOT NULL, status_code INTEGER NOT NULL, latency_ms INTEGER NOT NULL, tokens_input INTEGER, tokens_output INTEGER, tokens_cached INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER, cost_usd REAL, error_message TEXT, cache_hit INTEGER NOT NULL DEFAULT 0, ttft_ms INTEGER, decode_ms INTEGER, units INTEGER, queue_binding TEXT, queue_wait_ms INTEGER, queue_priority TEXT, queue_outcome TEXT);",
   );
   await env.DB.exec(
     "CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, key_prefix TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER, expires_at INTEGER, status TEXT NOT NULL DEFAULT 'active', scopes TEXT NOT NULL DEFAULT '{}', spend_disabled_until INTEGER);",
@@ -199,6 +210,41 @@ describe("GET /api/metrics/requests", () => {
       status_code: 502,
       error_message: "upstream down",
     });
+  });
+
+  it("returns the queue fields from the list and the detail", async () => {
+    await seed([
+      {
+        id: "q",
+        kind: "image",
+        queue: {
+          binding: "IMAGEGEN",
+          waitMs: 0,
+          priority: "low",
+          outcome: "granted",
+        },
+      },
+      { id: "plain" },
+    ]);
+    const expected = {
+      queue_binding: "IMAGEGEN",
+      queue_wait_ms: 0,
+      queue_priority: "low",
+      queue_outcome: "granted",
+    };
+    const { requests } = await list();
+    expect(requests.find((r) => r.id === "q")).toMatchObject(expected);
+    expect(requests.find((r) => r.id === "plain")).toMatchObject({
+      queue_binding: null,
+      queue_wait_ms: null,
+      queue_priority: null,
+      queue_outcome: null,
+    });
+    const res = await get("/api/metrics/requests/q");
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { request: unknown }).request).toMatchObject(
+      expected,
+    );
   });
 
   it("filters by kind and returns units", async () => {

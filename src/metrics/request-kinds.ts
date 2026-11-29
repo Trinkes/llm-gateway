@@ -29,6 +29,11 @@ export function kindInfo(kind: string): KindInfo {
   };
 }
 
+// [fork] W31: every registered kind, for validating queue keys.
+export function knownKinds(): KindInfo[] {
+  return [...KINDS.keys()].map(kindInfo);
+}
+
 /** Requested image count: an integer 1..10, else 1. */
 export function imageCount(n: unknown): number {
   return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 10

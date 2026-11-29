@@ -9,6 +9,7 @@ import {
 } from "../lib/format";
 import { fmtGpuEvicted } from "../lib/liveEvictions";
 import { smallestLivePreset } from "../lib/liveRangeFor";
+import { fmtWait, outcomeLabel, queuePath } from "../lib/queues";
 import { NO_API_KEY } from "../lib/requestExplorer";
 import { formatUsage } from "../lib/requestKinds";
 import { RequestCacheBadge } from "./RequestCacheBadge";
@@ -217,6 +218,25 @@ function DetailBody({
           </>
         )}
       </Section>
+
+      {/* [fork] W31 */}
+      {r.queue_binding && (
+        <Section title="Queue">
+          <Field label="Queue">
+            <Link
+              to={queuePath(r.queue_binding, r.method)}
+              className="break-all font-medium text-indigo-600 hover:text-indigo-800"
+            >
+              {r.kind_label} · {r.queue_binding}
+            </Link>
+          </Field>
+          <Field label="Wait">{fmtWait(r.queue_wait_ms)}</Field>
+          <Field label="Priority">{r.queue_priority ?? "—"}</Field>
+          <Field label="Outcome">
+            {r.queue_outcome ? outcomeLabel(r.queue_outcome) : "—"}
+          </Field>
+        </Section>
+      )}
 
       {unit === "tokens" ? (
         <Section title="Tokens">

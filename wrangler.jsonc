@@ -93,6 +93,11 @@
         "name": "RATE_LIMITER",
         "class_name": "RateLimiter"
       },
+      // [fork] W31: priority queue
+      {
+        "name": "REQUEST_SCHEDULER",
+        "class_name": "RequestScheduler"
+      },
       {
         "name": "RESPONSE_CACHE",
         "class_name": "ResponseCache"
@@ -117,6 +122,11 @@
     {
       "tag": "v2.1",
       "new_sqlite_classes": ["BoxSampler"]
+    },
+    // [fork] W31: priority queue
+    {
+      "tag": "v2.2",
+      "new_sqlite_classes": ["RequestScheduler"]
     }
   ],
   "d1_databases": [
@@ -195,6 +205,11 @@
             "name": "RATE_LIMITER",
             "class_name": "RateLimiter"
           },
+          // [fork] W31: priority queue
+          {
+            "name": "REQUEST_SCHEDULER",
+            "class_name": "RequestScheduler"
+          },
           {
             "name": "RESPONSE_CACHE",
             "class_name": "ResponseCache"
@@ -219,6 +234,11 @@
         {
           "tag": "v2.1",
           "new_sqlite_classes": ["BoxSampler"]
+        },
+        // [fork] W31: priority queue
+        {
+          "tag": "v2.2",
+          "new_sqlite_classes": ["RequestScheduler"]
         }
       ],
       "d1_databases": [

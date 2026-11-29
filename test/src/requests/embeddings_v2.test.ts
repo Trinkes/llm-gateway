@@ -1,4 +1,5 @@
 // [fork] W17: embeddings record one `embedding` row per upstream call.
+import { alwaysWaiting, fakeScheduler, REFUSED } from "./fake-scheduler";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getProviderConfig } from "~/src/llm/credential-store";
 import type { DecryptedProviderConfig } from "~/src/llm/credential-store";
@@ -393,5 +394,229 @@ describe("embeddingsV2 over a vpc provider", () => {
     expect(res.status).toBe(403);
     expect((await res.json()).error.code).toBe("provider_mismatch");
     expect(binding.fetch).not.toHaveBeenCalled();
+  });
+});
+
+// [fork] W31
+describe("embeddingsV2 with a queue", () => {
+  const payload = JSON.stringify({ data: [], usage: { prompt_tokens: 3 } });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    mockGetProviderConfig.mockResolvedValue({
+      ...openai,
+      provider: "local-box",
+      name: "local-box",
+      keys: [],
+      settings: {
+        baseUrl: "http://127.0.0.1:11439",
+        transport: "vpc",
+        vpcBinding: "EMB",
+      },
+    });
+    pending.length = 0;
+    tenant.settings = {
+      "queue:EMB:embedding": {
+        revision: 1,
+        limit: 1,
+        keepaliveWaitS: 12,
+        plainWaitS: 7,
+      },
+    };
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  function embedQueued(
+    scheduler: ReturnType<typeof fakeScheduler>,
+    fetch: unknown,
+    options: { body?: object; signal?: AbortSignal } = {},
+  ) {
+    return embeddingsV2({
+      request: new Request("https://gw.test/v1/embeddings", {
+        method: "POST",
+        body: JSON.stringify({
+          model: "local-box/bge",
+          input: "hi",
+          ...options.body,
+        }),
+        signal: options.signal,
+      }),
+      env: {
+        VPC_BINDINGS: "EMB:org_1",
+        EMB: { fetch },
+        REQUEST_SCHEDULER: scheduler.namespace,
+      } as unknown as Env,
+      apiKeyAuth: {
+        ...auth,
+        name: "laptop",
+        scopes: { priority: "high" },
+      } as unknown as ApiKeyAuth,
+      ctx: { waitUntil: (p) => void pending.push(p) },
+    });
+  }
+
+  it("holds its place until the reply has been read", async () => {
+    const scheduler = fakeScheduler();
+    let end!: () => void;
+    let markRead!: () => void;
+    const read = new Promise<void>((resolve) => (markRead = resolve));
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull: (controller) => {
+          end = () => {
+            controller.enqueue(new TextEncoder().encode(payload));
+            controller.close();
+          };
+          markRead();
+          return new Promise(() => {});
+        },
+      },
+      { highWaterMark: 0 },
+    );
+
+    const reply = embedQueued(scheduler, async () => new Response(body));
+    await read;
+    scheduler.expectEndings({});
+    end();
+
+    expect(await (await reply).text()).toBe(payload);
+    await Promise.all(pending);
+    scheduler.expectEndings({ release: 1 });
+    expect(vi.getTimerCount()).toBe(0);
+    const [, attempt, outcome] = mockRecord.mock.calls[0];
+    expect(outcome).toMatchObject({ statusCode: 200, usage: { input: 3 } });
+    expect(attempt.queue).toEqual({
+      binding: "EMB",
+      waitMs: 0,
+      priority: "high",
+      outcome: "granted",
+    });
+    expect(scheduler.acquire.mock.calls[0][0]).toMatchObject({
+      id: attempt.inFlightId,
+      kind: "embedding",
+      keyName: "laptop",
+      model: "bge",
+      label: "Embedding",
+    });
+  });
+
+  it.each([
+    ["granted", () => fakeScheduler()],
+    ["bypassed", () => fakeScheduler(() => Promise.reject(new Error("down")))],
+  ])(
+    "uses service_tier as the priority and removes it when %s",
+    async (outcome, makeScheduler) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const scheduler = makeScheduler();
+      const fetch = vi.fn(
+        async (_url: string, _init: RequestInit) => new Response(payload),
+      );
+
+      await embedQueued(scheduler, fetch, { body: { service_tier: "flex" } });
+
+      expect(scheduler.acquire.mock.calls[0][0].priority).toBe("low");
+      expect(mockRecord.mock.calls[0][1].queue).toMatchObject({ outcome });
+      expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toEqual({
+        model: "bge",
+        input: "hi",
+      });
+    },
+  );
+
+  it("sends service_tier on and makes no RPC without a queue", async () => {
+    tenant.settings = {};
+    const scheduler = fakeScheduler();
+    const fetch = vi.fn(
+      async (_url: string, _init: RequestInit) => new Response(payload),
+    );
+
+    await embedQueued(scheduler, fetch, { body: { service_tier: "flex" } });
+
+    expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toMatchObject({
+      service_tier: "flex",
+    });
+    expect(mockRecord.mock.calls[0][1].queue).toBeUndefined();
+    expect(scheduler.acquire).not.toHaveBeenCalled();
+    scheduler.expectEndings({});
+  });
+
+  it("refuses the call with a 503 after plainWaitS", async () => {
+    const scheduler = fakeScheduler(alwaysWaiting);
+    const fetch = vi.fn();
+
+    const reply = embedQueued(scheduler, fetch);
+    await scheduler.asked;
+    await vi.advanceTimersByTimeAsync(6_999);
+    expect(mockRecord).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+
+    const res = await reply;
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Retry-After")).toBe("30");
+    expect(await res.json()).toEqual({ error: REFUSED.timeout });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mockRecord).toHaveBeenCalledTimes(1);
+    // No usage, so the row costs nothing.
+    expect(mockRecord.mock.calls[0][2]).toEqual({
+      statusCode: 503,
+      errorMessage: REFUSED.timeout.message,
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("refuses the call with a 503 if the queue is full", async () => {
+    const fetch = vi.fn();
+    const res = await embedQueued(
+      fakeScheduler(async () => "full"),
+      fetch,
+    );
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: REFUSED.full });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mockRecord.mock.calls[0][2]).toMatchObject({ statusCode: 503 });
+  });
+
+  it("records a 499 if the client leaves while waiting", async () => {
+    const scheduler = fakeScheduler(() => new Promise(() => {}));
+    const fetch = vi.fn();
+    const client = new AbortController();
+
+    const reply = embedQueued(scheduler, fetch, { signal: client.signal });
+    await scheduler.asked;
+    client.abort();
+
+    expect((await reply).status).toBe(499);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mockRecord).toHaveBeenCalledTimes(1);
+    expect(mockRecord.mock.calls[0][2]).toEqual({
+      statusCode: 499,
+      errorMessage: "Client left while waiting in the queue",
+    });
+    scheduler.expectEndings({ leave: 1 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("abandons its place if the client leaves after the call is sent", async () => {
+    const scheduler = fakeScheduler();
+    const client = new AbortController();
+    const fetch = (_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init.signal!.addEventListener("abort", () =>
+          reject(new Error("aborted")),
+        );
+        client.abort();
+      });
+
+    const res = await embedQueued(scheduler, fetch, { signal: client.signal });
+
+    expect(res.status).toBe(502); // As without a queue.
+    expect(mockRecord).toHaveBeenCalledTimes(1);
+    scheduler.expectEndings({ abandon: 1 });
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

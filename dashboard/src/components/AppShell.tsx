@@ -1,4 +1,4 @@
-import { apiGet, MemberView } from "../lib/api";
+import { isAdminRole, useSelfRole } from "../lib/useSelfRole";
 import { MobileNav } from "./MobileNav";
 import { authClient } from "@contentgrowth/content-auth";
 import { useQuery } from "@tanstack/react-query";
@@ -9,6 +9,7 @@ import {
   Gauge,
   KeyRound,
   LayoutDashboard,
+  ListOrdered,
   ListTree,
   LogOut,
   Mail,
@@ -51,6 +52,7 @@ const NAV: {
   { to: "/playground", label: "Playground", icon: FlaskConical }, // [fork] W23
   { to: "/analytics", label: "Analytics", icon: Activity },
   { to: "/live", label: "Live", icon: Gauge }, // [fork] W11
+  { to: "/queues", label: "Queues", icon: ListOrdered }, // [fork] W31
   { to: "/power", label: "Power", icon: PlugZap }, // [fork] W13
   { to: "/requests", label: "Requests", icon: ListTree },
   { to: "/email", label: "Email", icon: Mail },
@@ -74,15 +76,8 @@ export function AppShell() {
     staleTime: 60_000,
   });
 
-  // [fork] W24: the caller's role, from the same query the Team page uses.
-  const members = useQuery({
-    queryKey: ["team-members"],
-    queryFn: () => apiGet<{ members: MemberView[] }>("/api/team/members"),
-    enabled: !!session.data?.session,
-    staleTime: 60_000,
-  });
-  const selfRole = members.data?.members.find((m) => m.self)?.role;
-  const isAdmin = selfRole === "owner" || selfRole === "admin";
+  // [fork] W24: the caller's role.
+  const isAdmin = isAdminRole(useSelfRole(!!session.data?.session));
 
   if (session.isLoading) {
     return (

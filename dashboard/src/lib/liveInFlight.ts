@@ -1,7 +1,13 @@
 // [fork] W24: helpers for the Live page's "In flight" and "Backends" cards and
 // the busy bands on the throughput chart. Kinds, labels and units come from
 // the API; nothing here names a model or a kind.
-import type { BackendStatus, InFlightEntry, ModelActivity } from "./api";
+import type {
+  BackendStatus,
+  InFlightEntry,
+  ModelActivity,
+  Priority,
+  QueueSummary,
+} from "./api";
 import { modelColor, modelSeriesKey } from "./liveModels";
 
 /** "45 s", "2 min 05 s", "1 h 03 min". */
@@ -14,12 +20,24 @@ export function fmtElapsed(ms: number): string {
 }
 
 /**
- * "In progress" or "Queued #2" (the second call waiting). Not "Running": only
- * image calls have a known queue here, so a chat call in progress may still be
- * waiting for a slot in the inference server's own queue.
+ * "In progress" or "Queued #2" (the second call waiting in the gateway queue).
+ * Not "Running": a chat call in progress may still be waiting for a slot in
+ * the inference server's own queue.
  */
 export function inFlightState(e: InFlightEntry): string {
   return e.state === "running" ? "In progress" : `Queued #${e.position}`;
+}
+
+/** [fork] W31: "low → normal" when waiting raised the level, else "high". */
+export function priorityText(priority: Priority, effective: Priority): string {
+  return priority === effective ? priority : `${priority} → ${effective}`;
+}
+
+/** [fork] W31: the Priority column; "—" for a call not in the scheduler. */
+export function entryPriorityText(e: InFlightEntry): string {
+  return e.priority && e.effectivePriority
+    ? priorityText(e.priority, e.effectivePriority)
+    : "—";
 }
 
 /** Calls per state, for the card's subtitle. */
@@ -32,8 +50,8 @@ export function inFlightCounts(entries: InFlightEntry[]): {
 }
 
 /**
- * Badge tone and text of a backend's activity. Only image calls queue here
- * (SERIAL_KINDS in src/live/in-flight.ts), hence "image queue".
+ * Badge tone and text of a backend's activity. Queued calls wait in the
+ * gateway queue, separate from the inference server's own.
  */
 export function backendActivity(b: BackendStatus): {
   tone: "gray" | "blue" | "amber";
@@ -42,7 +60,7 @@ export function backendActivity(b: BackendStatus): {
   if (b.activity === "queued") {
     return {
       tone: "amber",
-      text: `${b.running} in progress · ${b.queued} in image queue`,
+      text: `${b.running} in progress · ${b.queued} in gateway queue`,
     };
   }
   if (b.activity === "busy")
@@ -98,7 +116,8 @@ export function busyBands(
     }
   }
   for (const e of inFlight) {
-    if (e.unit === "tokens") continue;
+    // A queued call has not started on the backend yet.
+    if (e.unit === "tokens" || e.state === "queued") continue;
     add(
       `${e.provider}|${e.kind}`,
       `${e.provider} · ${e.label}`,
@@ -135,4 +154,14 @@ export function bandLegend(
       seen.set(b.key, { key: b.key, label: b.label, color: b.color });
   }
   return [...seen.values()];
+}
+
+/** [fork] W31: "IMAGEGEN · Image — 1/1 places · 2 waiting · 1 held after a disconnect". */
+export function queueLine(q: QueueSummary & { label: string }): string {
+  const parts = [
+    `${q.binding} · ${q.label} — ${q.running + q.held}/${q.limit} places`,
+    `${q.waiting} waiting`,
+  ];
+  if (q.held > 0) parts.push(`${q.held} held after a disconnect`);
+  return parts.join(" · ");
 }

@@ -30,7 +30,7 @@ beforeAll(async () => {
     "CREATE TABLE IF NOT EXISTS organizations (id TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL, created_at INTEGER NOT NULL, is_root_tenant INTEGER NOT NULL DEFAULT 0, system_prefix TEXT, custom_prefix TEXT);",
   );
   await env.DB.exec(
-    "CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, key_prefix TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER, expires_at INTEGER, archived_at INTEGER, status TEXT NOT NULL DEFAULT 'active', scopes TEXT NOT NULL DEFAULT '{}');",
+    "CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, key_prefix TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER, expires_at INTEGER, archived_at INTEGER, status TEXT NOT NULL DEFAULT 'active', scopes TEXT NOT NULL DEFAULT '{}', spend_disabled_until INTEGER);",
   );
   await env.DB.exec(
     "CREATE TABLE IF NOT EXISTS audit_logs (id TEXT PRIMARY KEY, organization_id TEXT, user_id TEXT NOT NULL, action TEXT NOT NULL, resource_type TEXT NOT NULL, resource_id TEXT, details TEXT, timestamp INTEGER NOT NULL);",
@@ -119,6 +119,25 @@ describe("POST /api/keys", () => {
     expect(JSON.stringify(body)).toContain("defaultProvider must be one of");
   });
 
+  // [fork] W31
+  it("stores a key priority and rejects an unknown one", async () => {
+    const app = buildApp();
+    const ok = await fetchJson(app, "/api/keys", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "prio", scopes: { priority: "high" } }),
+    });
+    expect(ok.status).toBe(201);
+    expect(ok.body.scopes.priority).toBe("high");
+    const bad = await fetchJson(app, "/api/keys", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "prio2", scopes: { priority: "urgent" } }),
+    });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toBe("scopes.priority must be high, normal or low");
+  });
+
   it("rejects an unknown scopes.defaultProvider", async () => {
     const app = buildApp();
     const { status } = await fetchJson(app, "/api/keys", {
@@ -185,6 +204,30 @@ describe("PATCH /api/keys/:id", () => {
     expect(patched.status).toBe(200);
     expect(patched.body.key.name).toBe("after");
     expect(patched.body.key.status).toBe("revoked");
+  });
+
+  // [fork] W31
+  it("patches a key priority and rejects an unknown one", async () => {
+    const app = buildApp();
+    const created = await fetchJson(app, "/api/keys", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "p" }),
+    });
+    const patched = await fetchJson(app, `/api/keys/${created.body.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ scopes: { priority: "high" } }),
+    });
+    expect(patched.status).toBe(200);
+    expect(patched.body.key.scopes.priority).toBe("high");
+    const bad = await fetchJson(app, `/api/keys/${created.body.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ scopes: { priority: "urgent" } }),
+    });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toBe("scopes.priority must be high, normal or low");
   });
 
   it("rejects an invalid status", async () => {
