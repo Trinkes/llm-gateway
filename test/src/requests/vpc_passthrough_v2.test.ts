@@ -58,6 +58,13 @@ const mockGetModelPricing = vi.mocked(getModelPricing);
 const mockSettle = vi.mocked(settleTokenUsage);
 const mockMaybeDisable = vi.mocked(maybeDisableAfterSpend);
 
+/** [fork] W34: what a failed connection can throw; callers must not see it. */
+const RAW_ERROR = "connect 192.0.2.1:8080 refused";
+const THROWN: [string, unknown][] = [
+  ["an Error", new Error(RAW_ERROR)],
+  ["another value", RAW_ERROR],
+];
+
 const auth = {
   keyId: "key_1",
   organizationId: "org_1",
@@ -254,23 +261,74 @@ describe("audioSpeechV2", () => {
       "speech requests are only served by vpc providers",
     );
   });
+});
 
-  it("returns 502 when the upstream call throws", async () => {
-    const fetcher = {
-      fetch: vi.fn().mockRejectedValue(new Error("tunnel down")),
-    };
-    const res = await audioSpeechV2({
-      request: jsonRequest("/v1/audio/speech", {
-        model: "local-box/voice",
-        input: "x",
-      }),
-      env: envWith(fetcher),
+// [fork] W34: the heartbeat path is covered by image_generations_v2.test.ts.
+describe.each(THROWN)("if the upstream call throws %s", (_, thrown) => {
+  beforeEach(() =>
+    mockGetProviderConfig.mockResolvedValue(box({ imageEdits: true })),
+  );
+
+  it.each([
+    [
+      "audio/speech",
+      audioSpeechV2,
+      () =>
+        jsonRequest("/v1/audio/speech", {
+          model: "local-box/voice",
+          input: "x",
+        }),
+    ],
+    [
+      "systemone",
+      systemoneV2,
+      () => jsonRequest("/v1/systemone", { model: "local-box/decide" }),
+    ],
+    [
+      "audio/transcriptions",
+      audioTranscriptionsV2,
+      () =>
+        formRequest("/v1/audio/transcriptions", {
+          model: "local-box/asr",
+          file: wav(),
+        }),
+    ],
+    [
+      "images/edits",
+      imageEditsV2,
+      () =>
+        formRequest("/v1/images/edits", {
+          model: "local-box/klein",
+          prompt: "x",
+          image: png(),
+        }),
+    ],
+  ])("%s returns 502 without its text", async (__, route, request) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await route({
+      request: request(),
+      env: envWith({ fetch: vi.fn().mockRejectedValue(thrown) }),
       apiKeyAuth: auth,
       ctx,
     });
+    const sent = await res.text();
     await settled();
+
     expect(res.status).toBe(502);
-    expect(mockRecord.mock.calls[0][2]).toMatchObject({ statusCode: 502 });
+    expect(sent).not.toContain(RAW_ERROR);
+    expect(JSON.parse(sent)).toEqual({
+      error: {
+        message: "Upstream request failed",
+        type: "upstream_error",
+        code: "upstream_error",
+      },
+    });
+    expect(logged.mock.calls).toEqual([[thrown]]);
+    logged.mockRestore();
+    expect(mockRecord.mock.calls[0][2]).toMatchObject({
+      statusCode: 502,
+      errorMessage: RAW_ERROR,
+    });
   });
 });
 
@@ -690,24 +748,34 @@ describe("audioTranscriptionsV2 pricing", () => {
     expect(mockRecord.mock.calls[0][2].costUsd).toBeCloseTo(expectedCost, 12);
   });
 
-  it("records a direct reply whose body fails to read as a 502 at cost 0", async () => {
-    const broken = new Response(
-      new ReadableStream({
-        start(controller) {
-          controller.error(new Error("connection reset"));
-        },
-      }),
-    );
-    const res = await transcribe(binding(broken));
-    await settled();
+  it.each(THROWN)(
+    "records a direct reply whose body fails with %s as a 502 at cost 0, without its text",
+    async (_, thrown) => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      const broken = new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(thrown);
+          },
+        }),
+      );
+      const res = await transcribe(binding(broken));
+      const sent = await res.text();
+      await settled();
 
-    expect(res.status).toBe(502);
-    expect(mockRecord.mock.calls[0][2]).toMatchObject({
-      statusCode: 502,
-      costUsd: 0,
-    });
-    expect(mockGetModelPricing).not.toHaveBeenCalled();
-  });
+      expect(res.status).toBe(502);
+      expect(sent).not.toContain(RAW_ERROR);
+      expect(JSON.parse(sent).error.message).toBe("Upstream request failed");
+      expect(logged.mock.calls).toEqual([[thrown]]);
+      logged.mockRestore();
+      expect(mockRecord.mock.calls[0][2]).toMatchObject({
+        statusCode: 502,
+        costUsd: 0,
+        errorMessage: RAW_ERROR,
+      });
+      expect(mockGetModelPricing).not.toHaveBeenCalled();
+    },
+  );
 
   it("records an upstream error at cost 0 without a price lookup", async () => {
     const res = await transcribe(

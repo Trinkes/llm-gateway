@@ -143,29 +143,37 @@ describe("embeddingsV2 recording", () => {
     });
   });
 
-  it("records a transport failure as 502", async () => {
-    upstream(new Error("connect refused"));
+  // [fork] W34: what a failed connection can throw; callers must not see it.
+  const rawError = "connect 192.0.2.1:8080 refused";
+  it.each([
+    ["an Error", new Error(rawError)],
+    ["another value", rawError],
+  ])(
+    "records a transport failure with %s as 502, without its text in the reply",
+    async (_, thrown) => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.spyOn(globalThis, "fetch").mockRejectedValue(thrown);
 
-    const res = await embed();
-    await Promise.all(pending);
+      const res = await embed();
+      const sent = await res.text();
+      await Promise.all(pending);
 
-    expect(res.status).toBe(502);
-    expect(mockRecord.mock.calls[0][2]).toEqual({
-      statusCode: 502,
-      errorMessage: "connect refused",
-    });
-  });
-
-  it("records a non-Error transport failure by its string form", async () => {
-    vi.spyOn(globalThis, "fetch").mockRejectedValue("nope");
-
-    await embed();
-    await Promise.all(pending);
-
-    expect(mockRecord.mock.calls[0][2]).toMatchObject({
-      errorMessage: "nope",
-    });
-  });
+      expect(res.status).toBe(502);
+      expect(sent).not.toContain(rawError);
+      expect(JSON.parse(sent)).toEqual({
+        error: {
+          message: "Upstream request failed",
+          type: "upstream_error",
+          code: "upstream_error",
+        },
+      });
+      expect(logged.mock.calls).toEqual([[thrown]]);
+      expect(mockRecord.mock.calls[0][2]).toEqual({
+        statusCode: 502,
+        errorMessage: rawError,
+      });
+    },
+  );
 
   it("logs instead of failing when the row cannot be written", async () => {
     mockRecord.mockRejectedValueOnce(new Error("d1 down"));

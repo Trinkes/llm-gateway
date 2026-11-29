@@ -43,6 +43,8 @@ export const IMAGE_HEARTBEAT_MS = 10_000;
 export const IMAGE_MAX_MS = 600_000;
 
 const ERROR_TEXT_LIMIT = 512;
+/** [fork] W34: what callers see when an upstream call throws. */
+export const UPSTREAM_FAILED = "Upstream request failed";
 
 export interface VpcRouteInput {
   request: Request;
@@ -359,9 +361,7 @@ export async function serveVpcRoute(
       return await directResponse(await upstream, record, readsReply);
     } catch (err) {
       if (err instanceof QueueRefusedError) return refused(err, record);
-      const message = errorText(err);
-      record(502, message);
-      return errorBody(502, "upstream_error", message);
+      return failed(err, record);
     }
   }
 
@@ -385,9 +385,7 @@ export async function serveVpcRoute(
       if (first.error instanceof QueueRefusedError) {
         return refused(first.error, record);
       }
-      const message = errorText(first.error);
-      record(502, message);
-      return errorBody(502, "upstream_error", message);
+      return failed(first.error, record);
     }
     return directResponse(first.response, record, readsReply);
   }
@@ -417,6 +415,16 @@ function refused(err: QueueRefusedError, record: Recorder): Response {
 }
 
 /**
+ * [fork] W34: the upstream call threw before a 200 was committed. The error
+ * can hold connection details, so it is logged and recorded, never shown.
+ */
+function failed(err: unknown, record: Recorder): Response {
+  console.error(err);
+  record(502, errorText(err));
+  return errorBody(502, "upstream_error", UPSTREAM_FAILED);
+}
+
+/**
  * The upstream answered within the grace period: pass its status through.
  * With `readsReply`, the body is buffered so the recorder can price it.
  */
@@ -441,9 +449,7 @@ async function directResponse(
   try {
     reply = new Uint8Array(await upstream.arrayBuffer());
   } catch (err) {
-    const message = errorText(err);
-    record(502, message);
-    return errorBody(502, "upstream_error", message);
+    return failed(err, record);
   }
   record(upstream.status, undefined, reply);
   return new Response(reply, { status: upstream.status, headers });
@@ -541,10 +547,11 @@ function heartbeatResponse(
             .catch(() => {});
           return;
         }
-        const message = errorText(err);
+        // [fork] W34: as `failed`. After the client left, it is the abort's.
+        if (!abort.signal.aborted) console.error(err);
         // 499: the client closed the stream before the reply was delivered.
-        record(abort.signal.aborted ? 499 : 502, message);
-        await writeError(502, message).catch(() => {});
+        record(abort.signal.aborted ? 499 : 502, errorText(err));
+        await writeError(502, UPSTREAM_FAILED).catch(() => {});
       } finally {
         await writer.close().catch(() => {});
       }

@@ -66,6 +66,13 @@ const IMAGE_PRICING = {
   cacheWritePer1m: 0,
 };
 
+/** [fork] W34: what a failed connection can throw; callers must not see it. */
+const RAW_ERROR = "connect 192.0.2.1:8080 refused";
+const THROWN: [string, unknown][] = [
+  ["an Error", new Error(RAW_ERROR)],
+  ["another value", RAW_ERROR],
+];
+
 const baseAuth = {
   keyId: "key_1",
   organizationId: "org_1",
@@ -510,22 +517,35 @@ describe("imageGenerationsV2", () => {
     expect(mockRecord.mock.calls[0][2]).toMatchObject({ statusCode: 400 });
   });
 
-  it("returns 502 when the upstream call throws", async () => {
-    const binding = {
-      fetch: vi.fn().mockRejectedValue(new Error("tunnel down")),
-    };
+  // [fork] W34
+  it.each(THROWN)(
+    "returns 502 without the text when the upstream call throws %s",
+    async (_, thrown) => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      const binding = { fetch: vi.fn().mockRejectedValue(thrown) };
 
-    const res = await generate(boxEnv(binding));
-    const body = (await res.json()) as {
-      error: { type: string; message: string };
-    };
-    await settled();
+      const res = await generate(boxEnv(binding));
+      const sent = await res.text();
+      await settled();
 
-    expect(res.status).toBe(502);
-    expect(body.error.type).toBe("upstream_error");
-    expect(body.error.message).toContain("tunnel down");
-    expect(mockRecord.mock.calls[0][2]).toMatchObject({ statusCode: 502 });
-  });
+      expect(res.status).toBe(502);
+      expect(sent).not.toContain(RAW_ERROR);
+      expect(JSON.parse(sent)).toEqual({
+        error: {
+          message: "Upstream request failed",
+          type: "upstream_error",
+          code: "upstream_error",
+        },
+      });
+      expect(logged.mock.calls).toEqual([[thrown]]);
+      logged.mockRestore();
+      expect(mockRecord).toHaveBeenCalledTimes(1);
+      expect(mockRecord.mock.calls[0][2]).toMatchObject({
+        statusCode: 502,
+        errorMessage: RAW_ERROR,
+      });
+    },
+  );
 
   it.each([
     ["no model", {}],
@@ -735,16 +755,6 @@ describe("imageGenerationsV2", () => {
     expect(res.headers.get("content-type")).toBe("application/json");
   });
 
-  it("reports a non-Error upstream failure as text", async () => {
-    const binding = { fetch: vi.fn().mockRejectedValue("socket hang up") };
-
-    const res = await generate(boxEnv(binding));
-    const body = (await res.json()) as { error: { message: string } };
-
-    expect(res.status).toBe(502);
-    expect(body.error.message).toBe("socket hang up");
-  });
-
   it("aborts the upstream call when the client request is aborted", async () => {
     let upstreamSignal: AbortSignal | undefined;
     const binding = {
@@ -894,22 +904,67 @@ describe("imageGenerationsV2 heartbeat", () => {
     });
   });
 
-  it("reports 502 when the upstream throws after the commit", async () => {
-    const { binding } = slowUpstream(async () => {
-      throw new Error("tunnel closed");
-    });
+  // [fork] W34
+  describe.each(THROWN)("if the upstream throws %s", (_, thrown) => {
+    it.each<[string, () => Promise<Response>]>([
+      ["instead of a reply", () => Promise.reject(thrown)],
+      [
+        "while its reply is read",
+        async () =>
+          new Response(
+            new ReadableStream({
+              pull: (controller) => controller.error(thrown),
+            }),
+          ),
+      ],
+    ])(
+      "%s, reports 502 without the text after the commit",
+      async (__, settle) => {
+        const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { binding } = slowUpstream(settle);
+
+        const res = await generate(boxEnv(binding), { timing });
+        const sent = await res.text();
+        await settled();
+
+        expect(res.status).toBe(200);
+        expect(sent).toMatch(/^ +\{/);
+        expect(sent).not.toContain(RAW_ERROR);
+        expect(JSON.parse(sent)).toEqual({
+          error: {
+            message: "Upstream request failed",
+            type: "upstream_error",
+            code: 502,
+          },
+        });
+        expect(logged.mock.calls).toEqual([[thrown]]);
+        logged.mockRestore();
+        expect(mockRecord).toHaveBeenCalledTimes(1);
+        expect(mockRecord.mock.calls[0][2]).toMatchObject({
+          statusCode: 502,
+          errorMessage: RAW_ERROR,
+        });
+      },
+    );
+  });
+
+  it("does not log the abort after the client leaves", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { binding } = slowUpstream(() =>
+      Promise.reject(new Error("aborted")),
+    );
 
     const res = await generate(boxEnv(binding), { timing });
-    const parsed = JSON.parse(await res.text());
+    await res.body!.cancel();
+    await new Promise((resolve) => setTimeout(resolve, 80));
     await settled();
 
-    expect(res.status).toBe(200);
-    expect(parsed.error).toEqual({
-      message: "tunnel closed",
-      type: "upstream_error",
-      code: 502,
+    expect(logged).not.toHaveBeenCalled();
+    logged.mockRestore();
+    expect(mockRecord.mock.calls[0][2]).toMatchObject({
+      statusCode: 499,
+      errorMessage: "aborted",
     });
-    expect(mockRecord.mock.calls[0][2]).toMatchObject({ statusCode: 502 });
   });
 
   it("aborts the upstream when the client goes away", async () => {

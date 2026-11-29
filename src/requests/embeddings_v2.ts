@@ -21,6 +21,7 @@ import { QueuedCall } from "../queue/queued-call";
 import { takeServiceTier } from "../queue/service-tier-body";
 import { queueForCall } from "../queue/settings";
 import { ApiKeyAuth } from "../types";
+import { UPSTREAM_FAILED } from "./vpc-route";
 
 export interface EmbeddingsInput {
   request: Request;
@@ -161,9 +162,11 @@ export async function embeddingsV2(input: EmbeddingsInput): Promise<Response> {
       record({ statusCode: error.status, errorMessage: error.message });
       return error.toResponse();
     }
+    // [fork] W34: logged and recorded, never shown.
+    console.error(error);
     const message = error instanceof Error ? error.message : String(error);
     record({ statusCode: 502, errorMessage: message });
-    return errorBody("upstream_error", message);
+    return errorBody("upstream_error", UPSTREAM_FAILED);
   }
   if (!upstream.ok) {
     const text = await upstream.text();
