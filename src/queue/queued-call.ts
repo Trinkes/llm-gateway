@@ -1,5 +1,6 @@
 // [fork] W31: the only code that queues a call. It gets a place, sends the
 // call, keeps the place alive and gives it back once, when the reply ends.
+import { trackInFlight, untrackInFlight } from "../live/in-flight-tracker";
 import type { ChatAttempt } from "../metrics/request-logger";
 import { newUuid } from "../utils/crypto";
 import type { Priority } from "./priority";
@@ -143,6 +144,7 @@ export class QueuedCall {
       } else {
         this.end();
       }
+      if (outcome === "bypassed") this.detachFromScheduler();
       if (outcome === "granted" || outcome === "bypassed") this.markSent();
       return outcome;
     };
@@ -171,6 +173,27 @@ export class QueuedCall {
       this.notify("leave");
       return outcome;
     }
+  }
+
+  /**
+   * Gives the Live page's entry a new id. The scheduler may still have this
+   * call under the old one, and would report it as lost while it runs.
+   */
+  private detachFromScheduler(): void {
+    const { env, ctx, attempt, keyName, label } = this.input;
+    const oldId = attempt.inFlightId;
+    if (!oldId) return;
+    attempt.inFlightId = newUuid();
+    trackInFlight(env, ctx, attempt.organizationId, {
+      id: attempt.inFlightId,
+      provider: attempt.provider,
+      model: attempt.model,
+      kind: attempt.method,
+      label,
+      keyName,
+      startedAt: attempt.startedAt,
+    });
+    untrackInFlight(env, ctx, attempt.organizationId, oldId);
   }
 
   /** One `acquire`, until it answers or there is a reason to give up on it. */

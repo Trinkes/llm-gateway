@@ -53,7 +53,8 @@ export function inFlightLabel(kind: string, label?: string): string {
 /**
  * Calls oldest first, with their state and elapsed time at `nowMs`. [fork]
  * W31: the scheduler's entries (joined by id) say which calls wait, in what
- * order, and at which priority. Without them every call is running.
+ * order, and at which priority. Without them every call is running. Calls the
+ * scheduler has lost are left out: no request row may ever end them.
  */
 export function inFlightEntries(
   calls: InFlightCall[],
@@ -61,7 +62,9 @@ export function inFlightEntries(
   scheduler: SchedulerState | null,
 ): InFlightEntry[] {
   const scheduled = new Map(scheduler?.entries.map((e) => [e.id, e]));
-  return [...calls]
+  const lost = new Set(scheduler?.lost);
+  return calls
+    .filter((call) => !lost.has(call.id))
     .sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id))
     .map((call) => {
       const s = scheduled.get(call.id);

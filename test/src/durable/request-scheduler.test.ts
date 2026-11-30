@@ -2,6 +2,7 @@
 import { env, evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { RequestScheduler } from "~/src/durable/request-scheduler";
+import { IN_FLIGHT_MAX_AGE_MS } from "~/src/live/in-flight";
 import { queueDefaults, type ConfiguredQueue } from "~/src/queue/settings";
 import type { AcquireCall, AcquireResult } from "~/src/queue/types";
 
@@ -120,7 +121,11 @@ describe("granting", () => {
         running = next;
       }
       h.scheduler.release("low");
-      expect(h.scheduler.state()).toEqual({ queues: [], entries: [] });
+      expect(h.scheduler.state()).toEqual({
+        queues: [],
+        entries: [],
+        lost: [],
+      });
     }));
 
   it("fills every place of a larger limit", () =>
@@ -524,6 +529,152 @@ describe("expires entries", () => {
   );
 });
 
+describe("lost calls", () => {
+  function lost(h: Harness): string[] | undefined {
+    return h.scheduler.state().lost;
+  }
+
+  it("a waiter that stopped polling", () =>
+    drive(async (h) => {
+      await h.poll("running");
+      h.scheduler.renew("running");
+      await h.poll("waiter");
+      h.now += 44_999;
+      h.scheduler.renew("running");
+      expect(lost(h)).toEqual([]);
+      h.now += 1;
+      expect(lost(h)).toEqual(["waiter"]);
+    }));
+
+  it("a place that was never claimed", () =>
+    drive(async (h) => {
+      await h.poll("a");
+      h.now += 15_000;
+      expect(lost(h)).toEqual(["a"]);
+    }));
+
+  it("a claimed place whose renewals stopped", () =>
+    drive(async (h) => {
+      await h.poll("a");
+      h.scheduler.renew("a");
+      h.now += 60_000;
+      expect(lost(h)).toEqual(["a"]);
+    }));
+
+  it.each(["release", "leave"] as const)("not after %s", (method) =>
+    drive(async (h) => {
+      await h.poll("a");
+      h.scheduler[method]("a");
+      h.now += 60_000;
+      expect(lost(h)).toEqual([]);
+    }),
+  );
+
+  it("not an abandoned place, whose Worker records the call", () =>
+    drive(async (h) => {
+      await h.poll("a", { kind: "image" });
+      h.scheduler.renew("a");
+      h.scheduler.abandon("a");
+      h.now += 180_000;
+      expect(h.ids()).toEqual([]);
+      expect(lost(h)).toEqual([]);
+    }));
+
+  it("not a call that got full", () =>
+    drive(async (h) => {
+      await h.poll("a");
+      await h.poll("b", { settings: { maxWaiting: 1 } });
+      await h.poll("c", { settings: { maxWaiting: 1 } });
+      await h.flush();
+      expect(h.last("c")).toBe("full");
+      expect(lost(h)).toEqual([]);
+    }));
+
+  it.each(["renew", "release", "leave", "abandon"] as const)(
+    "until its Worker is heard from again (%s)",
+    (method) =>
+      drive(async (h) => {
+        await h.poll("a");
+        await h.poll("b", { kind: "image" });
+        h.now += 15_000;
+        expect(lost(h)).toEqual(["a", "b"]);
+        h.scheduler[method]("a");
+        expect(lost(h)).toEqual(["b"]);
+      }),
+  );
+
+  it("not when the RPC that expires it comes from its own Worker", () =>
+    drive(async (h) => {
+      await h.poll("a");
+      h.now += 15_000;
+      h.scheduler.renew("a");
+      expect(h.ids()).toEqual([]);
+      expect(lost(h)).toEqual([]);
+    }));
+
+  it("until it asks for a place again", () =>
+    drive(async (h) => {
+      await h.poll("a");
+      h.now += 15_000;
+      expect(lost(h)).toEqual(["a"]);
+      await h.poll("a");
+      expect(h.ids()).toEqual(["a"]);
+      expect(lost(h)).toEqual([]);
+    }));
+
+  it("not when its own poll is the RPC that expires it", () =>
+    drive(async (h) => {
+      await h.poll("a");
+      h.now += 15_000;
+      await h.poll("a"); // Nothing else has removed it yet.
+      expect(h.entry("a")?.grantedAt).toBe(h.now);
+      expect(lost(h)).toEqual([]);
+    }));
+
+  it("are deleted from storage once too old, when another is lost", async () => {
+    const stub = newStub();
+    await drive(async (h) => {
+      await h.poll("old");
+      h.now += 15_000;
+      expect(lost(h)).toEqual(["old"]);
+      h.now += IN_FLIGHT_MAX_AGE_MS;
+      await h.poll("new");
+      h.now += 15_000;
+      expect(lost(h)).toEqual(["new"]);
+    }, stub);
+    await runInDurableObject(stub, (_: RequestScheduler, state) => {
+      expect(state.storage.sql.exec("SELECT id FROM lost").toArray()).toEqual([
+        { id: "new" },
+      ]);
+    });
+  });
+
+  it("for as long as the Live page could show it", () =>
+    drive(async (h) => {
+      await h.poll("a");
+      h.now += 15_000;
+      expect(lost(h)).toEqual(["a"]);
+      h.now += IN_FLIGHT_MAX_AGE_MS;
+      expect(lost(h)).toEqual(["a"]);
+      h.now += 1;
+      expect(lost(h)).toEqual([]);
+    }));
+
+  it("also after a restart", async () => {
+    const stub = newStub();
+    await drive(async (h) => {
+      await h.poll("a");
+      h.now += 15_000;
+      expect(lost(h)).toEqual(["a"]);
+    }, stub);
+    await evictDurableObject(stub);
+    await drive(async (h) => {
+      h.now += 20_000;
+      expect(lost(h)).toEqual(["a"]);
+    }, stub);
+  });
+});
+
 describe("abandon", () => {
   it("frees a chat place at once", () =>
     drive(async (h) => {
@@ -725,7 +876,11 @@ describe("state", () => {
       h.scheduler.renew("a");
       expect(h.entry("a")?.state).toBe("running");
       h.now = START + 180_000;
-      expect(h.scheduler.state()).toEqual({ queues: [], entries: [] });
+      expect(h.scheduler.state()).toEqual({
+        queues: [],
+        entries: [],
+        lost: ["a"],
+      });
     }));
 });
 

@@ -48,6 +48,12 @@ export interface QueueSummary {
 export interface SchedulerState {
   queues: QueueSummary[];
   entries: SchedulerEntry[];
+  /**
+   * Ids of recent calls the scheduler stopped hearing about, usually because
+   * their Worker died. Missing from a scheduler that still runs older code
+   * (just after a deploy).
+   */
+  lost?: string[];
 }
 
 export type QueueOutcome = "granted" | "timeout" | "full" | "left" | "bypassed";

@@ -134,6 +134,20 @@ describe("inFlightEntries", () => {
     expect(entries[0].elapsedMs).toBe(0);
   });
 
+  it("leaves out only the calls the scheduler has lost", () => {
+    const calls = [
+      call({ id: "a-lost" }),
+      call({ id: "b-scheduled" }),
+      call({ id: "c-unqueued", kind: "embedding" }),
+    ];
+    const entries = inFlightEntries(calls, 1_000, {
+      queues: [],
+      entries: [sched({ id: "b-scheduled" })],
+      lost: ["a-lost", "unknown"],
+    });
+    expect(entries.map((e) => e.id)).toEqual(["b-scheduled", "c-unqueued"]);
+  });
+
   it("is empty without calls", () => {
     expect(inFlightEntries([], 1, null)).toEqual([]);
   });

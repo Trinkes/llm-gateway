@@ -1,4 +1,5 @@
 // [fork] W31: the RequestScheduler's tables. Every call is synchronous.
+import { IN_FLIGHT_MAX_AGE_MS } from "../live/in-flight";
 import type { StoredEntry } from "../queue/order";
 import type { Priority } from "../queue/priority";
 import type { ConfiguredQueue, QueueSettings } from "../queue/settings";
@@ -47,6 +48,12 @@ export class SchedulerStore {
         granted_at INTEGER,
         claimed_at INTEGER,
         abandoned_at INTEGER
+      )`,
+    );
+    sql.exec(
+      `CREATE TABLE IF NOT EXISTS lost (
+        id TEXT PRIMARY KEY,
+        lost_at INTEGER NOT NULL
       )`,
     );
   }
@@ -152,6 +159,35 @@ export class SchedulerStore {
 
   remove(id: string): void {
     this.sql.exec("DELETE FROM entries WHERE id = ?", id);
+  }
+
+  /** Its Worker went silent. Also drops ids too old for the Live page. */
+  addLost(id: string, nowMs: number): void {
+    this.sql.exec(
+      "DELETE FROM lost WHERE lost_at < ?",
+      nowMs - IN_FLIGHT_MAX_AGE_MS,
+    );
+    this.sql.exec(
+      "INSERT OR REPLACE INTO lost (id, lost_at) VALUES (?, ?)",
+      id,
+      nowMs,
+    );
+  }
+
+  /** Its Worker has been heard from. */
+  removeLost(id: string): void {
+    this.sql.exec("DELETE FROM lost WHERE id = ?", id);
+  }
+
+  /** Those the Live page could still show. */
+  lost(nowMs: number): string[] {
+    return this.sql
+      .exec(
+        "SELECT id FROM lost WHERE lost_at >= ? ORDER BY id",
+        nowMs - IN_FLIGHT_MAX_AGE_MS,
+      )
+      .toArray()
+      .map((row) => row.id as string);
   }
 
   /** Remove a call that cannot have been sent yet. */

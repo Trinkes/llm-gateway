@@ -59,6 +59,7 @@ export class RequestScheduler extends DurableObject<Env> {
     this.removeExpired(now);
     this.store.saveSettings(call);
     this.removeExpired(now); // The new settings can end a hold.
+    this.store.removeLost(call.id);
     const isNew = !this.store.has(call.id);
     if (isNew) this.store.addWaiter(call, now);
     else this.store.touchWaiter(call.id, now);
@@ -82,12 +83,12 @@ export class RequestScheduler extends DurableObject<Env> {
 
   /** Claims the place the first time, then keeps it alive. */
   renew(id: string): void {
-    this.change((now) => this.store.renew(id, now));
+    this.changeCall(id, (now) => this.store.renew(id, now));
   }
 
   /** The call is over, so its place is free. */
   release(id: string): void {
-    this.change(() => {
+    this.changeCall(id, () => {
       this.store.remove(id);
       this.endPoll(id, "waiting");
     });
@@ -95,7 +96,7 @@ export class RequestScheduler extends DurableObject<Env> {
 
   /** The call was never sent. A claimed place is kept: it may be running. */
   leave(id: string): void {
-    this.change(() => {
+    this.changeCall(id, () => {
       this.store.removeUnused(id);
       this.endPoll(id, "waiting");
     });
@@ -103,7 +104,7 @@ export class RequestScheduler extends DurableObject<Env> {
 
   /** The client left after the call was sent: keep the place for its hold. */
   abandon(id: string): void {
-    this.change((now) => this.store.abandon(id, now));
+    this.changeCall(id, (now) => this.store.abandon(id, now));
   }
 
   configure(queue: ConfiguredQueue): void {
@@ -112,7 +113,11 @@ export class RequestScheduler extends DurableObject<Env> {
 
   state(): SchedulerState {
     const now = this.change(() => {});
-    const state: SchedulerState = { queues: [], entries: [] };
+    const state: SchedulerState = {
+      queues: [],
+      entries: [],
+      lost: this.store.lost(now),
+    };
     for (const queue of this.store.queues()) {
       const { binding, kind, settings } = queue;
       const places = sortedPlaces(queue);
@@ -160,6 +165,14 @@ export class RequestScheduler extends DurableObject<Env> {
     return state;
   }
 
+  /** A change its own Worker asks for, so the call is not lost. */
+  private changeCall(id: string, apply: (now: number) => void): void {
+    this.change((now) => {
+      this.store.removeLost(id);
+      apply(now);
+    });
+  }
+
   /** Make a change, then reuse every place that is free; returns the time used. */
   private change(apply: (now: number) => void): number {
     const now = this.now();
@@ -175,6 +188,8 @@ export class RequestScheduler extends DurableObject<Env> {
       for (const entry of entries) {
         if (now < expiresAt(entry, settings)) continue;
         this.store.remove(entry.id);
+        // The Worker of an abandoned call is there to record it.
+        if (entry.abandonedAt === null) this.store.addLost(entry.id, now);
         this.endPoll(entry.id, "waiting");
       }
     }

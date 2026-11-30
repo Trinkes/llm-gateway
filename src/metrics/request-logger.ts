@@ -13,7 +13,10 @@ export interface ChatAttempt {
   provider: string;
   model: string;
   method: string; // [fork] W15, W17: request kind, see request-kinds.ts
-  /** [fork] W24: the Live page's in-flight entry this attempt ends. */
+  /**
+   * [fork] W24: the Live page's in-flight entry this attempt ends. W31: a
+   * bypassed queue changes it, so read it when the row is recorded.
+   */
   inFlightId?: string;
   /** [fork] W31: set after startAttempt; read when the row is recorded. */
   queue?: QueueResult;

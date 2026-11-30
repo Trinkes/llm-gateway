@@ -65,6 +65,7 @@ describe("configureQueue and readSchedulerState", () => {
     expect(await readSchedulerState(env, org)).toEqual({
       queues: [],
       entries: [],
+      lost: [],
     });
     await configureQueue(env, org, queue);
     const result = await schedulerStub(env, org)!.acquire({
